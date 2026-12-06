@@ -1,0 +1,72 @@
+package com.linguagloss.anywhere.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
+import android.widget.Toast
+import com.linguagloss.anywhere.data.SessionCache
+
+@Composable
+fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    BackHandler(onBack = onBack)
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("‹ Volver") }
+        Text("Privacidad", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+
+        SectionCard("Qué hace el permiso de accesibilidad") {
+            Text("Android permite a este servicio ver lo que hay en pantalla. LinguaGloss lo usa únicamente cuando WhatsApp " +
+                "está abierto en una conversación, para leer los textos visibles de los mensajes y dibujar su traducción encima.")
+        }
+        SectionCard("Lo que NO hace") {
+            Text(
+                "• No envía mensajes, no escribe, no toca ni hace clics por ti.\n" +
+                "• No modifica WhatsApp ni sus archivos: solo dibuja encima.\n" +
+                "• No lee tu campo de escritura, contraseñas, notificaciones ni otras apps.\n" +
+                "• No guarda nombres, números de teléfono ni historial de conversaciones.\n" +
+                "• No escribe los mensajes en ningún registro (log).\n" +
+                "• No usa analítica, cuentas, servidores propios ni APIs de traducción.",
+            )
+        }
+        SectionCard("Dónde se procesa") {
+            Text("Todo ocurre en tu teléfono. La traducción usa modelos de ML Kit descargados en el dispositivo; " +
+                "el permiso de Internet se usa solo para descargar esos modelos. Las traducciones se guardan en memoria RAM " +
+                "y se borran al desactivar el servicio.")
+        }
+        SectionCard("Controles") {
+            Button(onClick = { openAccessibilitySettings(ctx) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Abrir ajustes de accesibilidad (activar / desactivar)")
+            }
+            OutlinedButton(
+                onClick = { SessionCache.cache.clear(); Toast.makeText(ctx, "Caché de traducciones borrada", Toast.LENGTH_SHORT).show() },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Borrar caché de traducciones ahora") }
+            OutlinedButton(onClick = { vm.deleteAllModels() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Eliminar modelos descargados")
+            }
+        }
+    }
+}

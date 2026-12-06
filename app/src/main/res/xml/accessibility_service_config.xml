@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Solo se leen nodos de WhatsApp (com.whatsapp). No se declara packageNames porque
+  hay que enterarse de cuándo el usuario SALE de WhatsApp para retirar las
+  traducciones; mientras WhatsApp no está en primer plano el servicio solo escucha
+  cambios de ventana (el nombre del paquete, nunca el contenido de otras apps).
+  Los eventos de contenido y scroll se activan dinámicamente solo con WhatsApp abierto.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/service_description"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.linguagloss.anywhere.MainActivity" />

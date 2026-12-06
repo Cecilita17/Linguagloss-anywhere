@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dos globos de chat superpuestos: el original (translúcido) y su traducción (sólido). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path
+        android:fillColor="#80FFFFFF"
+        android:pathData="M26,30h40a7,7 0 0 1 7,7v20a7,7 0 0 1 -7,7H44l-10,9v-9h-8a7,7 0 0 1 -7,-7V37a7,7 0 0 1 7,-7z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,46h38a7,7 0 0 1 7,7v20a7,7 0 0 1 -7,7h-8v9l-10,-9H44a7,7 0 0 1 -7,-7V53a7,7 0 0 1 7,-7z" />
+    <path
+        android:fillColor="#1F6F5E"
+        android:pathData="M48,56h30v3H48zM48,63h22v3H48z" />
+</vector>
