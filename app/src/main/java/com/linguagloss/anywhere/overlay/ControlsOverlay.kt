@@ -255,7 +255,7 @@ class ControlsOverlay(
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.CENTER; title = "LinguaGloss panel" }
+        ).apply { gravity = Gravity.CENTER; this.title = "LinguaGloss panel" }
         wm.addView(root, params)
         panel = root
     }
