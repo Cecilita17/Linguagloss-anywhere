@@ -24,6 +24,9 @@ enum class Lang(
     ENGLISH("en", "Inglés", "English"),
     PORTUGUESE("pt", "Portugués", "Português");
 
+    /** Solo el chino dispone de pronunciación (pinyin) en esta versión. */
+    val hasPronunciation: Boolean get() = this == CHINESE
+
     /** Código corto que se muestra en el botón flotante: PL, BG, RU, ZH, AR... */
     val buttonCode: String get() = code.uppercase()
 
@@ -35,7 +38,8 @@ enum class Lang(
     }
 }
 
-enum class DisplayMode { IMMERSIVE, BILINGUAL }
+/** Combinaciones de capas visibles (interlineal). */
+enum class InterlinearMode { TARGET_ONLY, TARGET_PRONUNCIATION, TARGET_SPANISH, FULL }
 
 enum class OverlayTheme { AUTO, LIGHT, DARK }
 
@@ -44,8 +48,13 @@ data class UserSettings(
     val enabled: Boolean = true,
     val showTranslated: Boolean = true,
     val target: Lang = Lang.ENGLISH,
+    /** Idioma de origen fijo, o idioma de RESPALDO cuando [autoDetect] está activo. */
     val source: Lang = Lang.SPANISH,
-    val mode: DisplayMode = DisplayMode.IMMERSIVE,
+    /** Detecta el idioma de cada mensaje (ML Kit Language Identification, local). */
+    val autoDetect: Boolean = true,
+    /** Pinyin sobre los caracteres (solo cuando el idioma de aprendizaje es chino). */
+    val showPronunciation: Boolean = true,
+    val showSpanish: Boolean = false,
     val fontScale: Float = 1.0f,
     val overlayTheme: OverlayTheme = OverlayTheme.AUTO,
     val testMode: Boolean = false,
@@ -53,8 +62,33 @@ data class UserSettings(
     val buttonX: Int = -1,
     val buttonY: Int = -1,
 ) {
+    val sourceSpec: SourceSpec get() = SourceSpec(autoDetect, source)
+
+    /** Capas efectivas: la pronunciación solo cuenta si el idioma destino la tiene. */
+    val interlinear: InterlinearMode
+        get() {
+            val pron = showPronunciation && target.hasPronunciation
+            return when {
+                pron && showSpanish -> InterlinearMode.FULL
+                pron -> InterlinearMode.TARGET_PRONUNCIATION
+                showSpanish -> InterlinearMode.TARGET_SPANISH
+                else -> InterlinearMode.TARGET_ONLY
+            }
+        }
+
+    fun withInterlinear(mode: InterlinearMode): UserSettings = copy(
+        showPronunciation = mode == InterlinearMode.TARGET_PRONUNCIATION || mode == InterlinearMode.FULL,
+        showSpanish = mode == InterlinearMode.TARGET_SPANISH || mode == InterlinearMode.FULL,
+    )
+
     companion object {
         const val MIN_FONT_SCALE = 0.8f
         const val MAX_FONT_SCALE = 1.3f
     }
+}
+
+/** Migración de ajustes de la versión 0.1 (modo inmersivo/bilingüe → capas). */
+object LegacySettings {
+    /** El antiguo modo BILINGUAL equivale a mostrar la capa en español. */
+    fun showSpanish(stored: Boolean?, legacyMode: String?): Boolean = stored ?: (legacyMode == "BILINGUAL")
 }

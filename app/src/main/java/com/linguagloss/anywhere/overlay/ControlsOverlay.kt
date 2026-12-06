@@ -23,10 +23,20 @@ import kotlin.math.min
 
 enum class ButtonState { ON, OFF, MODEL_MISSING }
 
+/** Estado que necesita el menú rápido para mostrar sus opciones. */
+class MenuState(
+    val target: Lang,
+    val translating: Boolean,
+    val pronunciationAvailable: Boolean,
+    val pronunciationOn: Boolean,
+    val spanishOn: Boolean,
+)
+
 /**
  * Botón flotante (ventana interactiva INDEPENDIENTE de la capa de traducciones) y
- * paneles auxiliares: selector rápido de idioma y traducciones completas.
- * Toque = alternar, pulsación larga = idiomas, arrastrar = mover.
+ * paneles auxiliares: menú rápido, selector de idioma y lector ampliado.
+ * Toque = alternar, pulsación larga = menú rápido, arrastrar = mover.
+ * Todo ocurre sin salir de WhatsApp.
  */
 class ControlsOverlay(
     private val service: AccessibilityService,
@@ -36,10 +46,17 @@ class ControlsOverlay(
         fun onToggle()
         fun onMoved(x: Int, y: Int)
         fun onLanguageSelected(lang: Lang)
-        fun currentTarget(): Lang
-        fun currentSource(): Lang
+        fun onTogglePronunciation()
+        fun onToggleSpanish()
+        fun onViewOriginal()          // alterna original / traducción
+        fun onDisable()               // desactiva la traducción (se reactiva desde la app)
+        fun onReaderOpened()
+        fun onReaderClosed()
+        fun menuState(): MenuState
         fun isDark(): Boolean
     }
+
+    private enum class PanelKind { MENU, LANGUAGE, READER }
 
     private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val metrics = service.resources.displayMetrics
@@ -51,25 +68,27 @@ class ControlsOverlay(
     private var more: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var panel: View? = null
-    private var onShowFull: (() -> Unit)? = null
+    private var panelKind: PanelKind? = null
+    private var reader: ReaderPanel? = null
 
     val isShown: Boolean get() = container != null
+    val isReaderOpen: Boolean get() = panelKind == PanelKind.READER
+    val isPanelOpen: Boolean get() = panel != null
 
-    fun show(label: String, state: ButtonState, hasTruncated: Boolean, x: Int, y: Int, showFull: () -> Unit) {
-        onShowFull = showFull
+    fun show(label: String, state: ButtonState, hasMore: Boolean, x: Int, y: Int) {
         if (container == null) create(x, y)
-        update(label, state, hasTruncated)
+        update(label, state, hasMore)
     }
 
-    fun update(label: String, state: ButtonState, hasTruncated: Boolean) {
+    fun update(label: String, state: ButtonState, hasMore: Boolean) {
         val m = main ?: return
         m.text = if (state == ButtonState.MODEL_MISSING) "$label!" else label
         m.contentDescription = when (state) {
-            ButtonState.ON -> "Traducción activa ($label). Tocar para ver el original"
-            ButtonState.OFF -> "Mostrando el original. Tocar para traducir a $label"
-            ButtonState.MODEL_MISSING -> "Falta descargar el modelo de $label"
+            ButtonState.ON -> "Traducción activa ($label). Tocar para ver el original; mantener pulsado para más opciones"
+            ButtonState.OFF -> "Mostrando el original. Tocar para traducir a $label; mantener pulsado para más opciones"
+            ButtonState.MODEL_MISSING -> "Falta descargar un modelo de idioma"
         }
-        val bg = GradientDrawable().apply {
+        m.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(
                 when (state) {
@@ -80,8 +99,7 @@ class ControlsOverlay(
             )
             setStroke(dp(2f), 0xCCFFFFFF.toInt())
         }
-        m.background = bg
-        more?.visibility = if (hasTruncated) View.VISIBLE else View.GONE
+        more?.visibility = if (hasMore) View.VISIBLE else View.GONE
     }
 
     private fun create(x: Int, y: Int) {
@@ -99,7 +117,7 @@ class ControlsOverlay(
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            contentDescription = "Ver traducciones completas de mensajes largos"
+            contentDescription = "Abrir el lector ampliado: mensajes completos con todas las capas"
             visibility = View.GONE
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(0xFF2B3A67.toInt()); setStroke(dp(2f), 0xCCFFFFFF.toInt())
@@ -107,7 +125,7 @@ class ControlsOverlay(
             layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f)).apply {
                 topMargin = dp(6f); gravity = Gravity.CENTER_HORIZONTAL
             }
-            setOnClickListener { onShowFull?.invoke() }
+            setOnClickListener { openReaderRequest() }
         }
         val box = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
@@ -139,7 +157,7 @@ class ControlsOverlay(
         private var startX = 0; private var startY = 0
         private var dragging = false; private var longFired = false
         private val longPress = Runnable {
-            if (!dragging) { longFired = true; showLanguagePicker() }
+            if (!dragging) { longFired = true; showMenu() }
         }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
@@ -175,43 +193,54 @@ class ControlsOverlay(
 
     // ---- Paneles ----
 
+    private fun colors(dark: Boolean) = Triple(
+        if (dark) 0xFF1F2A30.toInt() else 0xFFFFFFFF.toInt(),          // fondo
+        if (dark) 0xFFE9EDEF.toInt() else 0xFF111B21.toInt(),          // texto
+        if (dark) 0xFF7CD6BE.toInt() else 0xFF1F6F5E.toInt(),          // acento
+    )
+
+    /** Menú rápido de la pulsación larga. */
+    fun showMenu() {
+        val st = callbacks.menuState()
+        val dark = callbacks.isDark()
+        val (_, text, _) = colors(dark)
+        openPanel(PanelKind.MENU, "LinguaGloss", dark, anchored = true, wide = false) { list ->
+            fun item(label: String, action: () -> Unit) = list.addView(row(label, text) { dismissPanel(); action() })
+            item("Cambiar idioma (${st.target.buttonCode})") { showLanguagePicker() }
+            if (st.pronunciationAvailable) item(if (st.pronunciationOn) "Ocultar pinyin" else "Mostrar pinyin") { callbacks.onTogglePronunciation() }
+            item(if (st.spanishOn) "Ocultar español" else "Mostrar español") { callbacks.onToggleSpanish() }
+            item(if (st.translating) "Ver original" else "Ver traducción") { callbacks.onViewOriginal() }
+            item("Abrir lector ampliado") { openReaderRequest() }
+            item("Desactivar traducción") { callbacks.onDisable() }
+        }
+    }
+
     fun showLanguagePicker() {
         val dark = callbacks.isDark()
-        val rows = Lang.learningTargets.filter { it != callbacks.currentSource() }
-        openPanel("Idioma de traducción", dark) { list, text ->
-            for (lang in rows) {
-                val selected = lang == callbacks.currentTarget()
+        val (_, text, _) = colors(dark)
+        val current = callbacks.menuState().target
+        openPanel(PanelKind.LANGUAGE, "Idioma de traducción", dark, anchored = false, wide = false) { list ->
+            for (lang in Lang.learningTargets) {
+                val selected = lang == current
                 list.addView(row(
                     "${lang.buttonCode}  ·  ${lang.spanishName}  (${lang.nativeName})" + if (selected) "   ✓" else "",
                     text, bold = selected,
-                ) {
-                    dismissPanel()
-                    callbacks.onLanguageSelected(lang)
-                })
+                ) { dismissPanel(); callbacks.onLanguageSelected(lang) })
             }
         }
     }
 
-    fun showFullTranslations(entries: List<TruncatedEntry>) {
+    private fun openReaderRequest() { dismissPanel(); callbacks.onReaderOpened() }
+
+    /** Abre el lector (la primera vez) y/o actualiza su contenido sin perder el desplazamiento. */
+    fun showReader(entries: List<ReaderEntry>, theme: BubbleTheme, fontScale: Float) {
         val dark = callbacks.isDark()
-        openPanel("Traducciones completas", dark) { list, text ->
-            if (entries.isEmpty()) list.addView(row("No hay mensajes largos visibles.", text) {})
-            for (e in entries) {
-                val tv = TextView(service).apply {
-                    this.text = e.translated
-                    setTextColor(text)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                    textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR
-                    setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
-                    setTextIsSelectable(false)
-                }
-                list.addView(tv)
-                list.addView(View(service).apply {
-                    setBackgroundColor(if (dark) 0x33FFFFFF else 0x22000000)
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
-                })
-            }
+        if (panelKind != PanelKind.READER) {
+            val r = ReaderPanel(service, dark)
+            reader = r
+            openPanel(PanelKind.READER, "Lector ampliado", dark, anchored = false, wide = true, custom = r.scroll) { }
         }
+        reader?.update(entries, theme, fontScale)
     }
 
     private fun row(label: String, color: Int, bold: Boolean = false, onClick: () -> Unit) = TextView(service).apply {
@@ -223,46 +252,55 @@ class ControlsOverlay(
         setOnClickListener { onClick() }
     }
 
-    private fun openPanel(title: String, dark: Boolean, fill: (LinearLayout, Int) -> Unit) {
+    private fun openPanel(
+        kind: PanelKind, title: String, dark: Boolean, anchored: Boolean, wide: Boolean,
+        custom: View? = null, fill: (LinearLayout) -> Unit,
+    ) {
         dismissPanel()
-        val bg = if (dark) 0xFF1F2A30.toInt() else 0xFFFFFFFF.toInt()
-        val text = if (dark) 0xFFE9EDEF.toInt() else 0xFF111B21.toInt()
-        val list = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-        fill(list, text)
+        val (bg, _, accent) = colors(dark)
+        val body: View = custom ?: ScrollView(service).apply {
+            addView(LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; fill(this) })
+        }
+        body.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         val header = TextView(service).apply {
-            this.text = title
-            setTextColor(0xFF1F6F5E.toInt().let { if (dark) 0xFF7CD6BE.toInt() else it })
+            text = title
+            setTextColor(accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(dp(16f), dp(14f), dp(16f), dp(6f))
-        }
-        val scroll = ScrollView(service).apply {
-            addView(list)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val root = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply { cornerRadius = dp(20f).toFloat(); setColor(bg) }
             elevation = dp(12f).toFloat()
-            addView(header); addView(scroll)
+            addView(header); addView(body)
             setOnTouchListener { _, ev -> if (ev.action == MotionEvent.ACTION_OUTSIDE) { dismissPanel(); true } else false }
         }
+        val width = if (wide) min(metrics.widthPixels - dp(16f), dp(460f)) else min(metrics.widthPixels - dp(32f), dp(320f))
+        val height = if (wide) (metrics.heightPixels * 0.72f).toInt() else WindowManager.LayoutParams.WRAP_CONTENT
+        // Sin FLAG_NOT_TOUCH_MODAL: un toque fuera cierra el panel y NO llega a WhatsApp.
         val params = WindowManager.LayoutParams(
-            min(metrics.widthPixels - dp(32f), dp(380f)),
-            (metrics.heightPixels * 0.6f).toInt(),
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            width, height, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.CENTER; this.title = "LinguaGloss panel" }
+        ).apply {
+            this.title = "LinguaGloss panel"
+            if (anchored && lp != null) {
+                gravity = Gravity.TOP or Gravity.START
+                val bx = lp!!.x; val by = lp!!.y
+                x = if (bx > metrics.widthPixels / 2) max(dp(8f), bx - width - dp(8f)) else bx + dp(54f)
+                y = by.coerceIn(dp(24f), max(dp(24f), metrics.heightPixels - dp(380f)))
+            } else gravity = Gravity.CENTER
+        }
         wm.addView(root, params)
-        panel = root
+        panel = root; panelKind = kind
     }
 
     fun dismissPanel() {
+        val wasReader = panelKind == PanelKind.READER
         panel?.let { runCatching { wm.removeViewImmediate(it) } }
-        panel = null
+        panel = null; panelKind = null; reader = null
+        if (wasReader) callbacks.onReaderClosed()
     }
 
     fun hide() {

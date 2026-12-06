@@ -139,4 +139,27 @@ class MessageExtractorTest {
         val after = Fx.extractor().extract(conversation(*base, Fx.received("Dos", 520)))
         assertEquals(1, before.messages.size); assertEquals(2, after.messages.size)
     }
+
+    @Test fun quotedTextInRepliesIsNotTranslatedTwice() {
+        // Respuesta recibida: nombre + texto citado (sangrado) + texto de la respuesta.
+        val name = node("Marta Ficticia", Box(110, 400, 400, 440))
+        val quoted = node("Llevo el fernet para la juntada", Box(110, 443, 600, 503))
+        val reply = node("Dale, perfecto", Box(78, 520, 400, 580))
+        val r = Fx.extractor().extract(conversation(listOf(name, quoted, reply)))
+        assertEquals(listOf("Dale, perfecto"), r.messages.map { it.text })
+    }
+
+    @Test fun twoStackedBubblesOfDifferentSidesAreNotTreatedAsQuote() {
+        val r = Fx.extractor().extract(conversation(
+            Fx.sent("Mensaje enviado largo de prueba", 400, width = 700, withTime = false),
+            Fx.received("Respuesta corta", 500, width = 300, withTime = false),
+        ))
+        assertEquals(2, r.messages.size)
+    }
+
+    @Test fun duplicatedNodesProduceOneMessage() {
+        val a = node("Hola che", Box(60, 400, 560, 460))
+        val dup = node("Hola che", Box(62, 401, 558, 459))
+        assertEquals(1, Fx.extractor().extract(conversation(listOf(a, dup))).messages.size)
+    }
 }

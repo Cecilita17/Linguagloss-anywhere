@@ -38,17 +38,21 @@ object Fx {
     }
 
     fun extractor() = MessageExtractor(screen, DENSITY)
+}
 
-    /** Medidor ficticio: ~0.5*size de ancho por carácter (CJK/árabe más anchos) y 1.2*size por línea. */
-    class FakeMeasurer(private val charWidthFactor: Float = 0.5f) : TextMeasurer {
-        override fun height(text: String, sizePx: Float, widthPx: Int): Int {
-            var lines = 0
-            for (paragraph in text.split('\n')) {
-                val w = paragraph.sumOf { c -> if (c.code in 0x2E80..0x9FFF) 2.0 else 1.0 } * sizePx * charWidthFactor
-                lines += maxOf(1, kotlin.math.ceil(w / widthPx).toInt())
-            }
-            return (lines * sizePx * 1.2f).toInt()
+/** Medidor de capas simulado: ~0.5*size por carácter latino, 1.0*size por CJK; el pinyin añade media línea. */
+class FakeLayerMeasurer : LayerMeasurer {
+    private fun charW(c: Char) = if (c.code in 0x2E80..0x9FFF) 1.0 else 0.5
+    override fun height(layer: Layer, sizePx: Float, widthPx: Int): Int {
+        val size = if (layer.kind == LayerKind.SPANISH) sizePx * 0.8f else sizePx
+        var lines = 0
+        for (p in layer.text.split('\n')) {
+            val w = p.sumOf { charW(it) } * size
+            lines += maxOf(1, kotlin.math.ceil(w / widthPx).toInt())
         }
-        override fun lineHeight(sizePx: Float) = (sizePx * 1.2f).toInt()
+        val perLine = size * 1.2f + if (layer.kind == LayerKind.TARGET_RUBY) size * 0.55f else 0f
+        return (lines * perLine).toInt()
     }
+    override fun lineHeight(layer: Layer, sizePx: Float): Int =
+        (sizePx * 1.2f + if (layer.kind == LayerKind.TARGET_RUBY) sizePx * 0.55f else 0f).toInt()
 }

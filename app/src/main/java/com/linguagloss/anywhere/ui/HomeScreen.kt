@@ -42,7 +42,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.linguagloss.anywhere.R
-import com.linguagloss.anywhere.core.DisplayMode
 import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.OverlayTheme
 import com.linguagloss.anywhere.core.UserSettings
@@ -72,7 +71,10 @@ fun HomeScreen(
     val diag by ServiceStatus.diagnostics.collectAsState()
     var confirmDelete by remember { mutableStateOf(false) }
 
-    val ready = s.source in models.downloaded && s.target in models.downloaded
+    val needed = s.neededModels()
+    val ready = needed.all { it in models.downloaded }
+    val detectedMissing by ServiceStatus.missingModels.collectAsState()
+    val missingNow = detectedMissing.filter { it !in models.downloaded }
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -126,15 +128,10 @@ fun HomeScreen(
             LanguageDropdown(
                 label = "Idioma que quiero aprender",
                 selected = s.target,
-                options = Lang.learningTargets.filter { it != s.source },
-                onSelected = { l -> vm.update { it.copy(target = l) } },
+                options = Lang.learningTargets,
+                onSelected = { l -> vm.update { it.copy(target = l, source = if (it.source == l) Lang.SPANISH else it.source) } },
             )
-            LanguageDropdown(
-                label = "Idioma original de los mensajes",
-                selected = s.source,
-                options = Lang.entries.filter { it != s.target },
-                onSelected = { l -> vm.update { it.copy(source = l) } },
-            )
+            SourcePicker(s) { f -> vm.update(f) }
         }
 
         // Modelo
@@ -149,7 +146,7 @@ fun HomeScreen(
                         models.busy -> "Descargando o procesando…"
                         !models.checked -> "Comprobando…"
                         ready -> "Listo · funciona sin conexión"
-                        else -> "Falta descargar ${s.source.spanishName} → ${s.target.spanishName}"
+                        else -> "Falta descargar: " + needed.filter { it !in models.downloaded }.joinToString { it.spanishName }
                     },
                     style = MaterialTheme.typography.titleSmall,
                 )
@@ -157,7 +154,14 @@ fun HomeScreen(
             if (models.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             models.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (!ready) {
-                Button(onClick = { vm.download(s.source, s.target) }, enabled = !models.busy) { Text("Descargar modelo") }
+                Button(onClick = { vm.download(needed) }, enabled = !models.busy) { Text("Descargar modelo") }
+            }
+            if (missingNow.isNotEmpty()) {
+                Text(
+                    "Se detectaron mensajes en " + missingNow.joinToString { it.spanishName } + " y falta su modelo.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                )
+                Button(onClick = { vm.download(missingNow) }, enabled = !models.busy) { Text("Descargar idiomas detectados") }
             }
             OutlinedButton(onClick = { confirmDelete = true }, enabled = !models.busy && models.downloaded.size > 1) {
                 Text("Eliminar modelos descargados")
@@ -166,30 +170,14 @@ fun HomeScreen(
 
         // Visualización
         SectionCard("Visualización") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = s.mode == DisplayMode.IMMERSIVE,
-                    onClick = { vm.update { it.copy(mode = DisplayMode.IMMERSIVE) } },
-                    label = { Text("Inmersivo") },
-                )
-                FilterChip(
-                    selected = s.mode == DisplayMode.BILINGUAL,
-                    onClick = { vm.update { it.copy(mode = DisplayMode.BILINGUAL) } },
-                    label = { Text("Bilingüe") },
-                )
-            }
-            Text(
-                if (s.mode == DisplayMode.IMMERSIVE) "Solo la traducción encima de cada mensaje."
-                else "Original y traducción cuando hay espacio; si no, solo la traducción.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            InterlinearPicker(s) { mode -> vm.setInterlinear(mode) }
             Text("Tamaño de letra: ${(s.fontScale * 100).roundToInt()} %", style = MaterialTheme.typography.labelLarge)
             Slider(
                 value = s.fontScale,
                 onValueChange = { v -> vm.update { it.copy(fontScale = v) } },
                 valueRange = UserSettings.MIN_FONT_SCALE..UserSettings.MAX_FONT_SCALE,
             )
-            Text("Tema de las superposiciones", style = MaterialTheme.typography.labelLarge)
+            Text("Tema de respaldo de las superposiciones", style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((theme, name) in listOf(OverlayTheme.AUTO to "Automático", OverlayTheme.LIGHT to "Claro", OverlayTheme.DARK to "Oscuro")) {
                     FilterChip(
@@ -200,7 +188,7 @@ fun HomeScreen(
                 }
             }
             Text(
-                "Debe coincidir con el tema de WhatsApp (por defecto, el del sistema).",
+                "Solo se usa si no se puede leer el color real de las burbujas de WhatsApp.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

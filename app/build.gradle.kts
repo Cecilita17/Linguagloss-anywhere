@@ -12,8 +12,8 @@ android {
         applicationId = "com.linguagloss.anywhere"
         minSdk = 29          // Android 10
         targetSdk = 36       // Android 16
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -73,6 +73,8 @@ dependencies {
 
     // Traducción local (modelos descargados una vez; luego funciona sin conexión).
     implementation("com.google.mlkit:translate:17.0.3")
+    // Identificación de idioma local (modelo incluido en la app; sin red).
+    implementation("com.google.mlkit:language-id:17.0.6")
 
     testImplementation("junit:junit:4.13.2")
 }

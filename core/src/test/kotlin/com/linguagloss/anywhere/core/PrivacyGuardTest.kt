@@ -50,9 +50,25 @@ class PrivacyGuardTest {
     @Test fun serviceConfigDoesNotRequestExtraCapabilities() {
         val cfg = File(appMain, "res/xml/accessibility_service_config.xml").readText()
         assertFalse(cfg.contains("canPerformGestures=\"true\""))
-        assertFalse(cfg.contains("canTakeScreenshot=\"true\""))
         assertFalse(cfg.contains("flagRequestFilterKeyEvents"))
         assertFalse(cfg.contains("typeNotificationStateChanged"))
+    }
+
+    /**
+     * canTakeScreenshot se usa solo para leer unos píxeles del color de las burbujas.
+     * La captura nunca se guarda, se comparte ni se muestra, y solo un archivo puede pedirla.
+     */
+    @Test fun screenshotIsOnlyUsedToSampleBubbleColors() {
+        val users = sources().filter { it.readText().contains("takeScreenshot(") }.map { it.name }
+        assertEquals(listOf("BubbleColorSampler.kt"), users)
+        val forbidden = listOf(".compress(", "FileOutputStream", "openFileOutput", "MediaStore", "FileProvider",
+            "writeBytes(", "writeText(", "ACTION_SEND", "getExternalFilesDir", "cacheDir", "filesDir")
+        for (f in sources()) {
+            val text = f.readText()
+            for (token in forbidden) assertFalse(text.contains(token), "${f.name} usa '$token' (las capturas no deben persistirse)")
+        }
+        val sampler = sources().first { it.name == "BubbleColorSampler.kt" }.readText()
+        assertTrue(sampler.contains("recycle()"), "la captura debe liberarse de inmediato")
     }
 
     @Test fun serviceNeverPerformsActionsOnOtherApps() {

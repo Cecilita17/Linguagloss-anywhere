@@ -28,7 +28,7 @@ import com.linguagloss.anywhere.data.ServiceStatus
 class SimulatedChatActivity : Activity() {
 
     private enum class Kind { SENT, RECEIVED }
-    private class Msg(val kind: Kind, val sender: String?, val text: String, val time: String)
+    private class Msg(val kind: Kind, val sender: String?, val text: String, val time: String, val quote: Pair<String, String>? = null)
 
     private var group = false
     private var dark = false
@@ -54,6 +54,14 @@ class SimulatedChatActivity : Activity() {
                 "reservar el alojamiento cuanto antes porque en temporada alta se llena todo y después queda lo más caro. " +
                 "¿Les parece si lo resolvemos esta noche y lo confirmamos mañana temprano?", "10:41"),
         Msg(Kind.SENT, null, "Perfecto, lo vemos a la noche. ¡Gracias por organizar todo!", "10:42"),
+        // Idiomas mezclados, cortos, emojis y respuesta con cita (para probar detección y recorte).
+        Msg(Kind.RECEIVED, "Emma", "Yes, I will be there at eight o'clock. Thanks for inviting me!", "10:44"),
+        Msg(Kind.RECEIVED, "Emma", "Vamos a la fiesta, see you there tonight!", "10:44"),
+        Msg(Kind.SENT, null, "ok 👍", "10:45"),
+        Msg(Kind.RECEIVED, "Wei", "今天晚上你有空吗？我们一起去吃饭，然后去看电影吧。", "10:46"),
+        Msg(Kind.SENT, null, "Sí, me parece genial. ¿A qué hora y dónde nos encontramos?", "10:47",
+            quote = "Wei" to "今天晚上你有空吗？我们一起去吃饭"),
+        Msg(Kind.RECEIVED, "Wei", "我觉得七点在市中心的那家新餐厅见面比较方便，大家觉得怎么样？如果有人想早一点到，也可以先去旁边的咖啡店坐一会儿。", "10:49"),
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -170,6 +178,25 @@ class SimulatedChatActivity : Activity() {
                 text = m.sender; setTextColor(0xFF06CF9C.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
+        }
+        // Respuesta con cita: bloque con barra lateral encima del texto (el texto citado NO debe traducirse dos veces).
+        m.quote?.let { (author, quoted) ->
+            val q = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(6f).toFloat(); setColor(if (dark) 0x33FFFFFF else 0x14000000)
+                }
+                setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+            }
+            q.addView(TextView(this).apply {
+                text = author; setTextColor(0xFF06CF9C.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            q.addView(TextView(this).apply {
+                text = quoted; setTextColor(if (dark) 0xFFB6C5CC.toInt() else 0xFF54656F.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); maxLines = 2; maxWidth = maxW
+            })
+            box.addView(q, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4f) })
         }
         box.addView(TextView(this).apply {
             text = m.text; setTextColor(textColor); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)

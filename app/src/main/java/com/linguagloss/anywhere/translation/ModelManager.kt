@@ -43,6 +43,11 @@ class ModelManager {
         }
     }
 
+    /** Descarga el modelo de un solo idioma (p. ej. uno detectado en un mensaje y todavía ausente). */
+    suspend fun downloadLanguage(lang: Lang) {
+        remote.download(model(lang), DownloadConditions.Builder().build()).await()
+    }
+
     /** Borra todos los modelos descargados (el inglés pivote puede permanecer: lo gestiona ML Kit). */
     suspend fun deleteAll() {
         for (lang in downloadedLanguages()) {

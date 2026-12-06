@@ -44,7 +44,8 @@ fun OnboardingScreen(s: UserSettings, vm: MainViewModel) {
     val service = rememberServiceState()
     val models by vm.modelState.collectAsState()
     var step by rememberSaveable { mutableIntStateOf(0) }
-    val ready = s.source in models.downloaded && s.target in models.downloaded
+    val needed = s.neededModels()
+    val ready = needed.all { it in models.downloaded }
 
     BackHandler(enabled = step > 0) { step-- }
 
@@ -75,19 +76,18 @@ fun OnboardingScreen(s: UserSettings, vm: MainViewModel) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (l in row) FilterChip(
                                 selected = s.target == l,
-                                onClick = { vm.update { it.copy(target = l) } },
+                                onClick = { vm.update { st -> st.copy(target = l, source = if (st.source == l) Lang.SPANISH else st.source) } },
                                 label = { Text("${l.buttonCode} · ${l.spanishName}") },
                             )
                         }
                     }
-                    LanguageDropdown("Idioma original de los mensajes", s.source,
-                        Lang.entries.filter { it != s.target }, { l -> vm.update { it.copy(source = l) } })
+                    SourcePicker(s) { f -> vm.update(f) }
                 }
                 1 -> {
                     Text("Descargá el modelo de traducción", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text("La traducción se hace en tu teléfono. Se descarga una sola vez (unas decenas de MB por idioma, mejor con Wi‑Fi) " +
                         "y después funciona sin conexión.")
-                    Text("${s.source.spanishName} → ${s.target.spanishName}", style = MaterialTheme.typography.titleMedium)
+                    Text(needed.joinToString(" · ") { it.spanishName }, style = MaterialTheme.typography.titleMedium)
                     if (models.busy) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -97,7 +97,7 @@ fun OnboardingScreen(s: UserSettings, vm: MainViewModel) {
                     }
                     models.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (ready) Text("✓ Modelo listo", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                    else Button(onClick = { vm.download(s.source, s.target) }, enabled = !models.busy) { Text("Descargar modelo") }
+                    else Button(onClick = { vm.download(needed) }, enabled = !models.busy) { Text("Descargar modelo") }
                 }
                 2 -> {
                     Text("Sobre el permiso de accesibilidad", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -148,7 +148,7 @@ fun OnboardingScreen(s: UserSettings, vm: MainViewModel) {
                 else -> {
                     Text("¡Todo listo!", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text("Abrí una conversación de WhatsApp: aparecerán las traducciones y un botón flotante con el código del idioma " +
-                        "(tocá para alternar traducido/original, mantené pulsado para cambiar de idioma, arrastrá para moverlo).")
+                        "(tocá para alternar traducido/original, mantené pulsado para el menú rápido —idioma, pinyin, español, lector ampliado—, arrastrá para moverlo).")
                     Button(onClick = { openWhatsApp(ctx) }) { Text("Abrir WhatsApp") }
                 }
             }

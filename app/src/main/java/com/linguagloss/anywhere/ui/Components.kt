@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +26,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.linguagloss.anywhere.core.Lang
+import com.linguagloss.anywhere.core.UserSettings
 import com.linguagloss.anywhere.data.ServiceStatus
 
 /** Tarjeta con título, usada en toda la interfaz. */
@@ -47,7 +53,9 @@ fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composab
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -87,6 +95,87 @@ fun LanguageDropdown(
                 }
             }
         }
+    }
+}
+
+/** Idiomas cuyo modelo hace falta tener descargado (el inglés es el pivote de ML Kit y siempre cuenta como listo). */
+fun UserSettings.neededModels(): List<Lang> =
+    (listOf(target, source) + listOfNotNull(Lang.SPANISH.takeIf { showSpanish })).distinct()
+
+/** Origen: «Detectar automáticamente» o un idioma fijo; con detección, un idioma de respaldo. */
+@Composable
+fun SourcePicker(s: UserSettings, onChange: ((UserSettings) -> UserSettings) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column {
+            Text("Idioma original de los mensajes", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.size(4.dp))
+            Box {
+                OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (s.autoDetect) "Detectar automáticamente" else "${s.source.spanishName}  (${s.source.buttonCode})")
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Detectar automáticamente") },
+                        onClick = { expanded = false; onChange { it.copy(autoDetect = true) } },
+                    )
+                    for (lang in Lang.entries.filter { it != s.target }) {
+                        DropdownMenuItem(
+                            text = { Text("${lang.spanishName} · ${lang.nativeName}") },
+                            onClick = { expanded = false; onChange { it.copy(autoDetect = false, source = lang) } },
+                        )
+                    }
+                }
+            }
+        }
+        if (s.autoDetect) {
+            LanguageDropdown(
+                label = "Idioma de respaldo (si no se puede detectar)",
+                selected = s.source,
+                options = Lang.entries.filter { it != s.target },
+                onSelected = { l -> onChange { it.copy(source = l) } },
+            )
+            Text(
+                "Cada mensaje se analiza por separado en tu teléfono. Los muy cortos o ambiguos usan el idioma de respaldo.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Las cuatro combinaciones de capas. La pronunciación solo está disponible si el idioma de aprendizaje la tiene (chino). */
+@Composable
+fun InterlinearPicker(s: UserSettings, onSelect: (com.linguagloss.anywhere.core.InterlinearMode) -> Unit) {
+    val pron = s.target.hasPronunciation
+    val options = listOf(
+        Triple(com.linguagloss.anywhere.core.InterlinearMode.TARGET_ONLY, "Solo idioma de aprendizaje", false),
+        Triple(com.linguagloss.anywhere.core.InterlinearMode.TARGET_PRONUNCIATION, "Pronunciación + idioma de aprendizaje", true),
+        Triple(com.linguagloss.anywhere.core.InterlinearMode.TARGET_SPANISH, "Idioma de aprendizaje + español", false),
+        Triple(com.linguagloss.anywhere.core.InterlinearMode.FULL, "Pronunciación + aprendizaje + español", true),
+    )
+    Column {
+        for ((mode, label, needsPron) in options) {
+            val enabled = !needsPron || pron
+            Row(
+                Modifier.fillMaxWidth().selectable(
+                    selected = s.interlinear == mode, enabled = enabled, role = Role.RadioButton,
+                    onClick = { onSelect(mode) },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = s.interlinear == mode, onClick = null, enabled = enabled)
+                Text(
+                    label, Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                )
+            }
+        }
+        Text(
+            if (pron) "En chino, el pinyin va arriba de cada carácter y el español debajo."
+            else "La pronunciación (pinyin) solo está disponible para chino.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

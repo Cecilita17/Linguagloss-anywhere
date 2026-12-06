@@ -15,6 +15,8 @@ kotlin {
 
 dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    // Pinyin local (datos dentro del jar; sin red). Los polífonos se resuelven con reglas y frases propias.
+    implementation("com.belerweb:pinyin4j:2.5.1")
 
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")

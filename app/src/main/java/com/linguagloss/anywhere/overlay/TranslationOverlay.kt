@@ -21,8 +21,9 @@ class OverlayCanvasView(context: Context) : View(context) {
     private var region: Box? = null
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val loc = IntArray(2)
-    private val radius = 4f * resources.displayMetrics.density
-    private val gap = 2f * resources.displayMetrics.density
+    private val radius = 3f * resources.displayMetrics.density
+    private val padX = (2 * resources.displayMetrics.density).toInt()
+    private val padY = (1 * resources.displayMetrics.density).toInt()
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -49,13 +50,12 @@ class OverlayCanvasView(context: Context) : View(context) {
             val p = item.plan
             canvas.save()
             for (c in p.clipOut) canvas.clipOutRect(c.left, c.top, c.right, c.bottom)   // no tapar hora/ticks
-            fillPaint.color = item.fillColor
-            canvas.drawRoundRect(p.fill.inflate(1).toRectF(), radius, radius, fillPaint)
+            fillPaint.color = item.palette.fill
+            canvas.drawRoundRect(p.fill.inflate(padX, padY).toRectF(), radius, radius, fillPaint)
             canvas.translate(p.textBox.left.toFloat(), p.textBox.top.toFloat())
-            item.translation.draw(canvas)
-            item.original?.let {
-                canvas.translate(0f, item.translation.height + gap)
-                it.draw(canvas)
+            for (block in item.blocks) {
+                block.draw(canvas)
+                canvas.translate(0f, (block.height + p.gapPx).toFloat())
             }
             canvas.restore()
         }

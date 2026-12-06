@@ -4,7 +4,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
 import com.linguagloss.anywhere.core.ExtractionStats
+import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.TranslationCache
+import com.linguagloss.anywhere.core.Translated
 import com.linguagloss.anywhere.service.WhatsAppAccessibilityService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +20,14 @@ object ServiceStatus {
     private val _diagnostics = MutableStateFlow<ExtractionStats?>(null)
     /** Solo contadores del último análisis (nunca texto de mensajes). */
     val diagnostics: StateFlow<ExtractionStats?> = _diagnostics.asStateFlow()
+
+    private val _missing = MutableStateFlow<Set<Lang>>(emptySet())
+    /** Idiomas detectados en mensajes para los que falta el modelo de traducción. */
+    val missingModels: StateFlow<Set<Lang>> = _missing.asStateFlow()
+    fun reportMissing(langs: List<Lang>) { if (langs.isNotEmpty()) _missing.value = _missing.value + langs }
+    fun clearMissing() { _missing.value = emptySet() }
+    /** Quita los idiomas cuyo modelo ya se descargó. */
+    fun pruneMissing(have: Set<Lang>) { _missing.value = _missing.value - have }
 
     /** true mientras la pantalla de conversación simulada está visible (modo de prueba). */
     @Volatile var simChatVisible: Boolean = false
@@ -36,5 +46,5 @@ object ServiceStatus {
 
 /** Caché de traducciones en RAM. Se vacía al desactivar el servicio. Nunca se escribe a disco. */
 object SessionCache {
-    val cache = TranslationCache(maxEntries = 600)
+    val cache = TranslationCache<Translated>(maxEntries = 600)
 }

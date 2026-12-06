@@ -7,7 +7,9 @@
 ## 2. Instalar
 1. Abrí el archivo descargado. Si Android lo pide: **Ajustes › Apps › Acceso especial › Instalar apps desconocidas** y permití al navegador / gestor de archivos.
 2. Confirmá la instalación. Si Play Protect avisa de una app no verificada, elegí *Instalar de todos modos* (es una APK de depuración propia).
-3. Si ya tenías una versión instalada, se actualiza encima (misma firma de depuración).
+3. Si ya tenías una versión instalada, **se actualiza encima sin desinstalar** (mismo `applicationId` y misma firma de depuración; `versionCode` 2): se conservan tus preferencias (DataStore) y los modelos de traducción ya descargados (los gestiona ML Kit).
+   Si el servicio de accesibilidad quedó activado, puede que Android lo desconecte al actualizar: reactívalo en Accesibilidad. Esta versión declara además la capacidad de captura (solo para leer colores); si el sistema no la aplica, desactiva y reactiva el servicio una vez.
+   El modelo de identificación de idioma viene dentro de la app; los modelos de idiomas nuevos que se detecten (p. ej. inglés/chino) se descargan desde Inicio › *Descargar idiomas detectados*.
 
 ## 3. Activar el servicio de accesibilidad
 1. Abrí **LinguaGloss Anywhere** y seguí el onboarding (idioma → descarga del modelo → permiso).
@@ -27,5 +29,6 @@ Con la *Protección avanzada* de Android 16 activada, el sistema puede impedir s
 
 ## 4. Usar
 Abrí WhatsApp y entrá a un chat: aparecen las traducciones y un botón circular con el código del idioma (PL, RU, ZH, AR…).
-Tocar = alternar traducido/original · mantener pulsado = cambiar de idioma · arrastrar = moverlo.
-Para desactivar todo: interruptor principal de la app, o desactivar el servicio en Accesibilidad (se borra la caché).
+Tocar = alternar traducido/original · arrastrar = moverlo · **mantener pulsado = menú rápido**: cambiar idioma, mostrar/ocultar pinyin (solo chino), mostrar/ocultar español, ver original, abrir lector ampliado, desactivar traducción.
+Si aparece un botón `≡`, hay mensajes largos: tócalo para leer todo completo (pinyin / caracteres / español).
+Para desactivar todo: interruptor principal de la app (o *Desactivar traducción* del menú; se reactiva desde la app), o desactivar el servicio en Accesibilidad (se borra la caché).

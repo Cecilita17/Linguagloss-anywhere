@@ -13,7 +13,9 @@ import com.linguagloss.anywhere.core.ExtractionResult
 import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.MessageExtractor
 import com.linguagloss.anywhere.core.OverlayTheme
-import com.linguagloss.anywhere.core.PreservingTranslator
+import com.linguagloss.anywhere.core.Side
+import com.linguagloss.anywhere.core.Translated
+import com.linguagloss.anywhere.core.TranslationPipeline
 import com.linguagloss.anywhere.core.ScrollGate
 import com.linguagloss.anywhere.core.StabilityDetector
 import com.linguagloss.anywhere.core.TranslationCoordinator
@@ -21,12 +23,16 @@ import com.linguagloss.anywhere.core.UserSettings
 import com.linguagloss.anywhere.data.ServiceStatus
 import com.linguagloss.anywhere.data.SessionCache
 import com.linguagloss.anywhere.linguaApp
+import com.linguagloss.anywhere.overlay.BubbleColorSampler
+import com.linguagloss.anywhere.overlay.BubbleTheme
 import com.linguagloss.anywhere.overlay.BuiltOverlay
 import com.linguagloss.anywhere.overlay.ButtonState
 import com.linguagloss.anywhere.overlay.ControlsOverlay
+import com.linguagloss.anywhere.overlay.MenuState
 import com.linguagloss.anywhere.overlay.OverlayBuilder
 import com.linguagloss.anywhere.overlay.TranslationOverlay
 import com.linguagloss.anywhere.sim.SimulatedChatActivity
+import com.linguagloss.anywhere.translation.MlKitLanguageDetector
 import com.linguagloss.anywhere.translation.MlKitTranslator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +59,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private val worker = Dispatchers.Default.limitedParallelism(1)
 
     private lateinit var engine: MlKitTranslator
+    private lateinit var languageDetector: MlKitLanguageDetector
+    private lateinit var sampler: BubbleColorSampler
     private lateinit var coordinator: TranslationCoordinator
     private lateinit var overlay: TranslationOverlay
     private lateinit var controls: ControlsOverlay
@@ -70,8 +78,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var hiddenForScroll = true               // exige posiciones estables antes de mostrar
     private var settleAttempts = 0
     private var lastResult: ExtractionResult? = null
-    private var truncatedEntries: List<com.linguagloss.anywhere.overlay.TruncatedEntry> = emptyList()
+    private var hasMore = false                      // hay contenido recortado → botón "≡"
+    private var readerOpen = false
     private var lastSnapshotAt = 0L
+    private var epoch = 0                            // se incrementa al invalidar posiciones (scroll/conversación)
+    private var sampledColors: Map<Side, Int> = emptyMap()
+    private var attemptedSides: Set<Side> = emptySet()
 
     private var fgJob: Job? = null
     private var snapshotJob: Job? = null
@@ -82,10 +94,15 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        engine = MlKitTranslator()
+        engine = MlKitTranslator(linguaApp.modelManager)
+        languageDetector = MlKitLanguageDetector()
+        sampler = BubbleColorSampler(this)
+        val pipeline = TranslationPipeline(engine, languageDetector) { missing ->
+            ServiceStatus.reportMissing(missing)
+        }
         coordinator = TranslationCoordinator(
             scope = CoroutineScope(job + Dispatchers.Default),
-            translator = PreservingTranslator(engine),
+            translator = pipeline,
             cache = SessionCache.cache,
             maxConcurrent = 2,
             onResult = { scheduleRender() },
@@ -97,6 +114,15 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
         scope.launch {
             linguaApp.settingsRepository.settings.collect { onSettings(it) }
+        }
+        scope.launch {
+            // Cuando el usuario descarga los modelos que faltaban, se reintenta sin tocar WhatsApp.
+            var hadMissing = false
+            ServiceStatus.missingModels.collect { missing ->
+                if (missing.isEmpty() && hadMissing && foreground) { coordinator.cancelPending(); scheduleSnapshot(0) }
+                hadMissing = missing.isNotEmpty()
+                if (foreground) updateControls()
+            }
         }
         setFullEvents(false)
         scheduleForegroundCheck()
@@ -123,9 +149,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         if (this::controls.isInitialized) controls.hide()
         if (this::coordinator.isInitialized) coordinator.shutdown()   // borra la caché de traducciones
         if (this::engine.isInitialized) engine.close()
+        if (this::languageDetector.isInitialized) languageDetector.close()
         SessionCache.cache.clear()
         lastResult = null
-        truncatedEntries = emptyList()
+        hasMore = false
+        readerOpen = false
+        sampledColors = emptyMap()
         foreground = false
     }
 
@@ -137,11 +166,11 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val first = !settingsLoaded
         settingsLoaded = true
 
-        val langChanged = first || old.target != new.target || old.source != new.source
+        val langChanged = first || old.target != new.target || old.source != new.source || old.autoDetect != new.autoDetect
         if (langChanged) {
             coordinator.cancelPending()          // lo pendiente del idioma anterior ya no sirve
             modelReady = null
-            refreshModelState(new.source, new.target)
+            refreshModelState(new)
         }
         if (first || old.testMode != new.testMode || old.enabled != new.enabled) scheduleForegroundCheck()
         if (!new.enabled) {
@@ -155,10 +184,15 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun refreshModelState(source: Lang, target: Lang) {
+    private fun refreshModelState(s: UserSettings) {
+        val source = s.source; val target = s.target; val auto = s.autoDetect
         scope.launch {
-            val ready = try { linguaApp.modelManager.isReady(source, target) } catch (e: Exception) { false }
-            if (settings.source == source && settings.target == target) {
+            // En automático solo el idioma destino es imprescindible; los de origen se avisan al detectarlos.
+            val needed = if (auto) listOf(target) else listOf(source, target)
+            val ready = try {
+                val have = linguaApp.modelManager.downloadedLanguages(); needed.all { it in have }
+            } catch (e: Exception) { false }
+            if (settings.source == source && settings.target == target && settings.autoDetect == auto) {
                 modelReady = ready
                 updateControls()
                 if (ready) scheduleSnapshot(0)
@@ -262,10 +296,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         coordinator.cancelPending()
         renderJob?.cancel(); renderDebounce?.cancel(); snapshotJob?.cancel()
         lastResult = null
-        truncatedEntries = emptyList()
+        hasMore = false
         detector.reset()
         hiddenForScroll = true
         settleAttempts = 0
+        epoch++
+        attemptedSides = emptySet()       // el color de las burbujas se vuelve a leer en cada conversación
         overlay.clear()
     }
 
@@ -280,6 +316,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             // Con desplazamiento las posiciones dejan de ser válidas: se oculta al instante.
             hiddenForScroll = true
             lastResult = null
+            epoch++
             renderJob?.cancel()
             overlay.clear()
             detector.reset()
@@ -340,13 +377,31 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             scheduleSnapshot(SETTLE_RETRY_MS)       // esperar a que las posiciones dejen de moverse
             return
         }
+        // Color real de las burbujas (una captura puntual con el overlay oculto; se descarta al instante).
+        val newSides = result.messages.map { it.side }.toSet() - attemptedSides
+        if (newSides.isNotEmpty() && sampler.isSupported && !controls.isPanelOpen) {
+            val startEpoch = epoch
+            overlay.clear()
+            delay(SAMPLE_PREDELAY_MS)
+            val got = sampler.sample(result.messages, screen, density)
+            if (!foreground || startEpoch != epoch) return       // se desplazó mientras tanto: otra instantánea vendrá
+            attemptedSides = attemptedSides + newSides
+            if (got.isNotEmpty()) sampledColors = sampledColors + got
+        }
         hiddenForScroll = false
         lastResult = result
 
-        if (sNow.showTranslated && modelReady != false) {
-            coordinator.submit(result.messages.map { it.text }, sNow.source, sNow.target)
-        }
+        ensureTranslations()
         render()
+    }
+
+    /** Solicita lo que falte de los mensajes visibles (la capa en español solo si se muestra o está el lector abierto). */
+    private fun ensureTranslations() {
+        val r = lastResult ?: return
+        val s = settings
+        if ((s.showTranslated || readerOpen) && modelReady != false) {
+            coordinator.submit(r.messages.map { it.text }, s.sourceSpec, s.target, wantSpanish = s.showSpanish || readerOpen)
+        }
     }
 
     // ------------------------------------------------------------------ dibujo
@@ -361,20 +416,25 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private fun render() {
         val r = lastResult
         val s = settings
-        if (r == null || !foreground || !s.enabled || !r.isConversation || !s.showTranslated ||
-            modelReady == false || hiddenForScroll
-        ) { overlay.clear(); return }
+        if (r == null || !foreground || !s.enabled || !r.isConversation || modelReady == false || hiddenForScroll) {
+            overlay.clear(); return
+        }
+        if (!s.showTranslated && !readerOpen) { overlay.clear(); return }
 
-        val dark = isDark()
+        val theme = BubbleTheme(sampledColors, isDark())
+        val spec = s.sourceSpec
         renderJob?.cancel()
         renderJob = scope.launch {
-            val built: BuiltOverlay = withContext(worker) {
-                builder.build(r, s, dark) { text -> coordinator.lookup(text, s.source, s.target) }
-            }
+            val translationOf = { text: String -> coordinator.lookup(text, spec, s.target) }
+            val built: BuiltOverlay? = if (s.showTranslated) withContext(worker) { builder.build(r, s, theme, translationOf) } else null
+            val entries = if (readerOpen) withContext(worker) { builder.readerEntries(r, s, translationOf) } else null
             // Descarta resultados viejos: si cambió la instantánea o se está desplazando, no se pinta.
             if (r !== lastResult || hiddenForScroll || !foreground) return@launch
-            truncatedEntries = built.truncated
-            overlay.show(built.items, r.region)
+            if (built != null) {
+                hasMore = built.hasMore
+                overlay.show(built.items, r.region)
+            } else overlay.clear()
+            if (entries != null && readerOpen) controls.showReader(entries, theme, s.fontScale)
             updateControls()
         }
     }
@@ -392,36 +452,48 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val s = settings
         if (!foreground || !s.enabled || !inConversation) { controls.hide(); return }
         val state = when {
-            modelReady == false -> ButtonState.MODEL_MISSING
+            modelReady == false || ServiceStatus.missingModels.value.isNotEmpty() -> ButtonState.MODEL_MISSING
             s.showTranslated -> ButtonState.ON
             else -> ButtonState.OFF
         }
-        controls.show(
-            label = s.target.buttonCode, state = state, hasTruncated = truncatedEntries.isNotEmpty(),
-            x = s.buttonX, y = s.buttonY,
-            showFull = { controls.showFullTranslations(truncatedEntries) },
-        )
+        controls.show(label = s.target.buttonCode, state = state, hasMore = hasMore, x = s.buttonX, y = s.buttonY)
     }
 
     private val controlCallbacks = object : ControlsOverlay.Callbacks {
-        override fun onToggle() {
-            scope.launch { linguaApp.settingsRepository.update { it.copy(showTranslated = !it.showTranslated) } }
+        override fun onToggle() = update { it.copy(showTranslated = !it.showTranslated) }
+        override fun onMoved(x: Int, y: Int) = update { it.copy(buttonX = x, buttonY = y) }
+        override fun onLanguageSelected(lang: Lang) = update { it.copy(target = lang, showTranslated = true) }
+        override fun onTogglePronunciation() = update { it.copy(showPronunciation = !it.showPronunciation) }
+        override fun onToggleSpanish() = update { it.copy(showSpanish = !it.showSpanish) }
+        override fun onViewOriginal() = update { it.copy(showTranslated = !it.showTranslated) }
+        override fun onDisable() = update { it.copy(enabled = false) }
+        override fun onReaderOpened() {
+            readerOpen = true
+            ensureTranslations()           // pide también la capa en español
+            render()
+            scheduleSnapshot(0)
         }
-        override fun onMoved(x: Int, y: Int) {
-            scope.launch { linguaApp.settingsRepository.update { it.copy(buttonX = x, buttonY = y) } }
-        }
-        override fun onLanguageSelected(lang: Lang) {
-            scope.launch { linguaApp.settingsRepository.update { it.copy(target = lang, showTranslated = true) } }
-        }
-        override fun currentTarget(): Lang = settings.target
-        override fun currentSource(): Lang = settings.source
+        override fun onReaderClosed() { readerOpen = false; render() }
+        override fun menuState() = MenuState(
+            target = settings.target,
+            translating = settings.showTranslated,
+            pronunciationAvailable = settings.target.hasPronunciation,
+            pronunciationOn = settings.showPronunciation,
+            spanishOn = settings.showSpanish,
+        )
         override fun isDark(): Boolean = this@WhatsAppAccessibilityService.isDark()
+
+        private fun update(block: (UserSettings) -> UserSettings) {
+            scope.launch { linguaApp.settingsRepository.update(block) }
+        }
     }
 
     private fun hideEverything() {
         inConversation = false
         lastResult = null
-        truncatedEntries = emptyList()
+        hasMore = false
+        readerOpen = false
+        epoch++
         hiddenForScroll = true
         snapshotJob?.cancel(); renderJob?.cancel(); renderDebounce?.cancel()
         if (this::overlay.isInitialized) overlay.detach()
@@ -455,5 +527,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         const val INITIAL_DELAY_MS = 100L
         const val MIN_SNAPSHOT_INTERVAL_MS = 200L
         const val RENDER_DEBOUNCE_MS = 40L
+        const val SAMPLE_PREDELAY_MS = 70L
     }
 }

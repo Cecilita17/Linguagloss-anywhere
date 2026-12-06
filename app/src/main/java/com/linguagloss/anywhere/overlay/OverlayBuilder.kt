@@ -1,105 +1,72 @@
 package com.linguagloss.anywhere.overlay
 
 import android.content.Context
-import android.graphics.Color
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextDirectionHeuristics
-import android.text.TextPaint
-import android.text.TextUtils
 import android.util.TypedValue
+import com.linguagloss.anywhere.core.BubbleColors
+import com.linguagloss.anywhere.core.BubblePalette
 import com.linguagloss.anywhere.core.Box
-import com.linguagloss.anywhere.core.DisplayMode
 import com.linguagloss.anywhere.core.ExtractionResult
-import com.linguagloss.anywhere.core.OverlayPlan
-import com.linguagloss.anywhere.core.OverlayPlanner
+import com.linguagloss.anywhere.core.Layer
+import com.linguagloss.anywhere.core.LayerBuilder
+import com.linguagloss.anywhere.core.LayerKind
+import com.linguagloss.anywhere.core.LayeredPlan
+import com.linguagloss.anywhere.core.LayeredPlanner
 import com.linguagloss.anywhere.core.Side
-import com.linguagloss.anywhere.core.TextMeasurer
+import com.linguagloss.anywhere.core.Translated
 import com.linguagloss.anywhere.core.UserSettings
 
-/** Un mensaje listo para pintar. */
-class DrawItem(
-    val plan: OverlayPlan,
-    val translation: StaticLayout,
-    val original: StaticLayout?,
-    val fillColor: Int,
-)
+/** Un mensaje listo para pintar: capas apiladas sobre un relleno del color de la burbuja. */
+class DrawItem(val plan: LayeredPlan, val blocks: List<Block>, val palette: BubblePalette)
 
-class TruncatedEntry(val original: String, val translated: String)
+class BuiltOverlay(val items: List<DrawItem>, val hasMore: Boolean)
 
-class BuiltOverlay(val items: List<DrawItem>, val truncated: List<TruncatedEntry>)
+/** Entrada del modo lector ampliado (mensaje completo con sus tres capas). */
+class ReaderEntry(val side: Side, val layers: List<Layer>, val original: String)
 
-/** Colores aproximados de las burbujas de WhatsApp (pueden variar según versión y tema de chat). */
-object BubbleColors {
-    fun fill(side: Side, dark: Boolean): Int = when {
-        dark && side == Side.SENT -> 0xFF144D37.toInt()
-        dark -> 0xFF202C33.toInt()
-        side == Side.SENT -> 0xFFD9FDD3.toInt()
-        else -> 0xFFFFFFFF.toInt()
-    }
-    fun text(dark: Boolean): Int = if (dark) 0xFFE9EDEF.toInt() else 0xFF111B21.toInt()
-    fun dimText(dark: Boolean): Int = if (dark) 0xFF9FB0B8.toInt() else 0xFF54656F.toInt()
+/** Colores de burbuja muestreados (o de respaldo) por lado. */
+class BubbleTheme(private val sampled: Map<Side, Int>, private val dark: Boolean) {
+    fun palette(side: Side): BubblePalette = BubbleColors.palette(sampled[side] ?: BubbleColors.fallbackFill(side, dark))
+    fun hasSample(side: Side) = sampled.containsKey(side)
 }
 
-/** Mide texto con StaticLayout para el planificador (sin dependencias de UI). */
-class StaticLayoutMeasurer : TextMeasurer {
-    private val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    override fun height(text: String, sizePx: Float, widthPx: Int): Int {
-        paint.textSize = sizePx
-        return buildLayout(text, paint, widthPx, null).height
-    }
-    override fun lineHeight(sizePx: Float): Int {
-        paint.textSize = sizePx
-        val fm = paint.fontMetricsInt
-        return fm.descent - fm.ascent
-    }
-}
-
-internal fun buildLayout(text: String, paint: TextPaint, width: Int, maxLines: Int?): StaticLayout {
-    val b = StaticLayout.Builder.obtain(text, 0, text.length, paint, maxOf(1, width))
-        .setAlignment(Layout.Alignment.ALIGN_NORMAL)       // respeta RTL: se alinea al inicio del párrafo
-        .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
-        .setIncludePad(false)
-        .setLineSpacing(0f, 1f)
-    if (maxLines != null) b.setMaxLines(maxLines).setEllipsize(TextUtils.TruncateAt.END)
-    return b.build()
-}
-
-/** Convierte una extracción + traducciones disponibles en elementos pintables. Seguro fuera del hilo principal. */
+/** Convierte una extracción + traducciones disponibles en elementos pintables. Usar desde un único hilo. */
 class OverlayBuilder(context: Context) {
     private val metrics = context.resources.displayMetrics
-    private val planner = OverlayPlanner(StaticLayoutMeasurer(), metrics.density)
+    private val measurer = AndroidLayerMeasurer()
+    private val planner = LayeredPlanner(measurer, metrics.density)
+
+    fun baseSize(settings: UserSettings): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f * settings.fontScale, metrics)
 
     fun build(
         extraction: ExtractionResult,
         settings: UserSettings,
-        dark: Boolean,
-        translationOf: (String) -> String?,
+        theme: BubbleTheme,
+        translationOf: (String) -> Translated?,
     ): BuiltOverlay {
-        val baseSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f * settings.fontScale, metrics)
+        val baseSize = baseSize(settings)
         val items = ArrayList<DrawItem>()
-        val truncated = ArrayList<TruncatedEntry>()
+        var hasMore = false
         for (m in extraction.messages) {
-            val translated = translationOf(m.text)?.trim() ?: continue
-            if (translated.isEmpty() || translated == m.text.trim()) continue   // nombres propios, etc.
-            val plan = planner.plan(m, translated, baseSize, settings.mode == DisplayMode.BILINGUAL) ?: continue
-            val width = plan.textBox.width
-            val tp = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = plan.sizePx; color = BubbleColors.text(dark)
-            }
-            val layout = buildLayout(translated, tp, width, plan.maxLines)
-            val orig = if (plan.showOriginal) {
-                val op = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    textSize = plan.originalSizePx; color = BubbleColors.dimText(dark)
-                }
-                buildLayout(m.text, op, width, null)
-            } else null
-            items += DrawItem(plan, layout, orig, BubbleColors.fill(m.side, dark))
-            if (plan.truncated) truncated += TruncatedEntry(m.text, translated)
+            val t = translationOf(m.text) ?: continue
+            val layers = LayerBuilder.wanted(settings, t)
+            // Sin nada que añadir (nombre propio, mensaje ya en el idioma de aprendizaje sin pinyin): se deja el original.
+            if (layers.size == 1 && layers[0].kind == LayerKind.TARGET && layers[0].text.trim() == m.text.trim()) continue
+            val plan = planner.plan(m, layers, baseSize, minAbsoluteSizePx = 11f * metrics.density) ?: continue
+            val palette = theme.palette(m.side)
+            val blocks = LayerBlocks.build(plan.layers, plan.sizePx, plan.textBox.width, plan.maxLines, palette, measurer)
+            items += DrawItem(plan, blocks, palette)
+            if (plan.hasMore) hasMore = true
         }
-        return BuiltOverlay(items, truncated)
+        return BuiltOverlay(items, hasMore)
     }
+
+    /** Capas completas (con español) de todos los mensajes visibles traducidos, de arriba abajo. */
+    fun readerEntries(extraction: ExtractionResult, settings: UserSettings, translationOf: (String) -> Translated?): List<ReaderEntry> =
+        extraction.messages.sortedBy { it.bounds.top }.mapNotNull { m ->
+            val t = translationOf(m.text) ?: return@mapNotNull null
+            ReaderEntry(m.side, LayerBuilder.wanted(settings, t, includeSpanish = true), m.text)
+        }
 }
 
 internal fun Box.toRectF() = android.graphics.RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
-internal val TRANSPARENT = Color.TRANSPARENT

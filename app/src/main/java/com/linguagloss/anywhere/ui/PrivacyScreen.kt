@@ -56,6 +56,11 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
                 "el permiso de Internet se usa solo para descargar esos modelos. Las traducciones se guardan en memoria RAM " +
                 "y se borran al desactivar el servicio.")
         }
+        SectionCard("Captura de pantalla puntual (solo colores)") {
+            Text("Para que la traducción tenga el mismo color que cada burbuja, el servicio toma una captura momentánea con " +
+                "las traducciones ocultas y lee unos pocos píxeles junto a cada mensaje. La captura se descarta al instante: " +
+                "no se guarda, no se muestra y no sale del teléfono. Si tu Android no lo permite, se usan colores estándar de WhatsApp.")
+        }
         SectionCard("Controles") {
             Button(onClick = { openAccessibilitySettings(ctx) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Abrir ajustes de accesibilidad (activar / desactivar)")

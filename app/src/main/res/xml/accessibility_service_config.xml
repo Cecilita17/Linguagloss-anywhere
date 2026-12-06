@@ -5,12 +5,17 @@
   traducciones; mientras WhatsApp no está en primer plano el servicio solo escucha
   cambios de ventana (el nombre del paquete, nunca el contenido de otras apps).
   Los eventos de contenido y scroll se activan dinámicamente solo con WhatsApp abierto.
+
+  canTakeScreenshot: se usa ÚNICAMENTE para leer el color de fondo de las burbujas (unos pocos
+  píxeles de las esquinas de cada mensaje) y que la traducción se integre sin parches de color.
+  La captura se descarta de inmediato: no se guarda, no se muestra y no sale del dispositivo.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/service_description"
     android:notificationTimeout="100"
     android:settingsActivity="com.linguagloss.anywhere.MainActivity" />

@@ -87,10 +87,30 @@ class MessageExtractor(
             ) drop += sorted[i]
         }
 
+        // Citas de respuestas: el texto citado va encima del texto de la respuesta, ligeramente
+        // sangrado (barra + margen interior) y del mismo lado. Se deja sin traducir para no duplicarlo.
+        val quoteGapMax = dp(20f)
+        val indentMin = dp(6f)
+        val indentMax = dp(40f)
+        for (i in 0 until sorted.size - 1) {
+            val c = sorted[i].bounds
+            val nxt = sorted[i + 1].bounds
+            val gap = nxt.top - c.bottom
+            val indent = c.left - nxt.left
+            if (gap in -dp(2f)..quoteGapMax && indent in indentMin..indentMax) {
+                val s1 = sideOf(c, region)
+                if (s1 != null && s1 == sideOf(nxt, region)) drop += sorted[i]
+            }
+        }
+
         val messages = ArrayList<ChatMessage>()
         val seen = HashSet<Pair<Box, String>>()
+        val kept = ArrayList<RawNode>()
         for (n in sorted) {
             if (n in drop) continue
+            // Nodos duplicados (contenedor y texto con el mismo contenido y casi la misma caja).
+            if (kept.any { it.text?.trim() == n.text?.trim() && overlapRatio(it.bounds, n.bounds) > 0.8f }) continue
+            kept += n
             val b = n.bounds
             val side = sideOf(b, region) ?: continue
             val text = n.text!!.trim()
@@ -105,6 +125,12 @@ class MessageExtractor(
             received = messages.count { it.side == Side.RECEIVED },
         )
         return ExtractionResult(true, messages, region, usedFallback, stats)
+    }
+
+    private fun overlapRatio(a: Box, b: Box): Float {
+        val inter = a.intersection(b) ?: return 0f
+        val union = a.area + b.area - inter.area
+        return if (union <= 0) 0f else inter.area.toFloat() / union
     }
 
     private fun isInteractiveWidget(n: RawNode): Boolean {

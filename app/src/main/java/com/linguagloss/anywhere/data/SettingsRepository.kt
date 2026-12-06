@@ -10,8 +10,8 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.linguagloss.anywhere.core.DisplayMode
 import com.linguagloss.anywhere.core.Lang
+import com.linguagloss.anywhere.core.LegacySettings
 import com.linguagloss.anywhere.core.OverlayTheme
 import com.linguagloss.anywhere.core.UserSettings
 import kotlinx.coroutines.flow.Flow
@@ -29,7 +29,10 @@ class SettingsRepository(private val context: Context) {
         val showTranslated = booleanPreferencesKey("show_translated")
         val target = stringPreferencesKey("target")
         val source = stringPreferencesKey("source")
-        val mode = stringPreferencesKey("mode")
+        val legacyMode = stringPreferencesKey("mode")        // v0.1: IMMERSIVE | BILINGUAL
+        val autoDetect = booleanPreferencesKey("auto_detect")
+        val showPronunciation = booleanPreferencesKey("show_pronunciation")
+        val showSpanish = booleanPreferencesKey("show_spanish")
         val fontScale = floatPreferencesKey("font_scale")
         val theme = stringPreferencesKey("overlay_theme")
         val testMode = booleanPreferencesKey("test_mode")
@@ -49,7 +52,9 @@ class SettingsRepository(private val context: Context) {
             prefs[K.showTranslated] = n.showTranslated
             prefs[K.target] = n.target.code
             prefs[K.source] = n.source.code
-            prefs[K.mode] = n.mode.name
+            prefs[K.autoDetect] = n.autoDetect
+            prefs[K.showPronunciation] = n.showPronunciation
+            prefs[K.showSpanish] = n.showSpanish
             prefs[K.fontScale] = n.fontScale
             prefs[K.theme] = n.overlayTheme.name
             prefs[K.testMode] = n.testMode
@@ -66,7 +71,9 @@ class SettingsRepository(private val context: Context) {
             showTranslated = this[K.showTranslated] ?: d.showTranslated,
             target = Lang.fromCode(this[K.target]) ?: d.target,
             source = Lang.fromCode(this[K.source]) ?: d.source,
-            mode = runCatching { DisplayMode.valueOf(this[K.mode] ?: "") }.getOrDefault(d.mode),
+            autoDetect = this[K.autoDetect] ?: d.autoDetect,
+            showPronunciation = this[K.showPronunciation] ?: d.showPronunciation,
+            showSpanish = LegacySettings.showSpanish(this[K.showSpanish], this[K.legacyMode]),
             fontScale = (this[K.fontScale] ?: d.fontScale)
                 .coerceIn(UserSettings.MIN_FONT_SCALE, UserSettings.MAX_FONT_SCALE),
             overlayTheme = runCatching { OverlayTheme.valueOf(this[K.theme] ?: "") }.getOrDefault(d.overlayTheme),
