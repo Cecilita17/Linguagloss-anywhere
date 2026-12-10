@@ -93,7 +93,7 @@ class WeChatExtractor(private val screen: Box, private val density: Float = 3f) 
             for ((avatar, items) in groups) {
                 if (avatar == null) {
                     // Fila cortada por arriba (su avatar ya no se ve): lado por márgenes.
-                    for (c in items) sideByMargins(c.first.bounds, region)?.let { messages += ChatMessage(c.second, c.first.bounds, it) }
+                    for (c in items) sideByMargins(c.first.bounds, region)?.let { messages += ChatMessage(c.second, c.first.bounds, it, hasDirectText = !c.first.text.isNullOrBlank()) }
                     continue
                 }
                 val side = if (avatar.edge == Edge.LEFT) Side.RECEIVED else Side.SENT
@@ -108,7 +108,7 @@ class WeChatExtractor(private val screen: Box, private val density: Float = 3f) 
                     ) start = 1
                 }
                 // La burbuja es el primer texto restante; lo que hay debajo en la misma fila es la cita de la respuesta.
-                sorted.getOrNull(start)?.let { messages += ChatMessage(it.second, it.first.bounds, side) }
+                sorted.getOrNull(start)?.let { messages += ChatMessage(it.second, it.first.bounds, side, hasDirectText = !it.first.text.isNullOrBlank()) }
             }
         } else {
             // Sin avatares accesibles: cabeceras pegadas al texto siguiente + lado por márgenes.
@@ -119,7 +119,7 @@ class WeChatExtractor(private val screen: Box, private val density: Float = 3f) 
             }
             for ((i, c) in unique.withIndex()) {
                 if (i in drop) continue
-                sideByMargins(c.first.bounds, region)?.let { messages += ChatMessage(c.second, c.first.bounds, it) }
+                sideByMargins(c.first.bounds, region)?.let { messages += ChatMessage(c.second, c.first.bounds, it, hasDirectText = !c.first.text.isNullOrBlank()) }
             }
         }
         messages.sortBy { it.bounds.top }

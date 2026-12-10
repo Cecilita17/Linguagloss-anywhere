@@ -8,6 +8,7 @@ import com.linguagloss.anywhere.core.Box
 import com.linguagloss.anywhere.core.ChatMessage
 import com.linguagloss.anywhere.core.ExtractionResult
 import com.linguagloss.anywhere.core.Layer
+import com.linguagloss.anywhere.core.InterUnit
 import com.linguagloss.anywhere.core.LayerBuilder
 import com.linguagloss.anywhere.core.LayerKind
 import com.linguagloss.anywhere.core.LayeredPlan
@@ -60,7 +61,7 @@ class OverlayBuilder(context: Context, source: UnitSource) {
     private val measurer = AndroidLayerMeasurer(source)
     private val planner = LayeredPlanner(measurer, metrics.density)
     private data class Key(val message: ChatMessage, val layers: List<Layer>, val spanish: String?,
-        val palette: BubblePalette, val size: Float, val sameLanguage: Boolean, val glossaryRevision: Long)
+        val palette: BubblePalette, val size: Float, val sameLanguage: Boolean, val annotations: List<List<InterUnit>>)
     private val layouts = android.util.LruCache<Key, DrawItem>(180)
 
     fun clear() = layouts.evictAll()
@@ -75,7 +76,6 @@ class OverlayBuilder(context: Context, source: UnitSource) {
         extraction: ExtractionResult,
         settings: UserSettings,
         theme: BubbleTheme,
-        glossaryRevision: Long,
         translationOf: (String) -> Translated?,
     ): BuiltOverlay {
         val baseSize = baseSize(settings)
@@ -89,8 +89,11 @@ class OverlayBuilder(context: Context, source: UnitSource) {
             val palette = theme.palette(m.side)
             val relative = m.relative()
             val sameLanguage = LayerBuilder.isSameLanguage(settings, t)
-            val key = Key(relative, layers, t.spanish, palette, baseSize, sameLanguage,
-                if (layers.any { it.annotated }) glossaryRevision else 0)
+            val annotations = layers.filter { it.annotated }.map {
+                measurer.source.analyze(it.text, it.lang ?: settings.target,
+                    it.kind == LayerKind.TARGET_RUBY, it.wordGloss).units
+            }
+            val key = Key(relative, layers, t.spanish, palette, baseSize, sameLanguage, annotations)
             val saved = layouts.get(key)
             if (saved != null) {
                 items += saved.at(m, index)

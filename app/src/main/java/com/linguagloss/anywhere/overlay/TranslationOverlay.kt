@@ -37,6 +37,13 @@ class OverlayCanvasView(context: Context) : View(context) {
     private var downY = 0f
     private var selectedGroup: String? = null
 
+    var onSizeChanged: (() -> Unit)? = null
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        onSizeChanged?.invoke()
+    }
+
     /** Toque en una palabra (coordenadas de pantalla). */
     var onWordTap: ((WordHit) -> Unit)? = null
 
@@ -106,6 +113,8 @@ class TranslationOverlay(private val service: AccessibilityService) {
     private var view: OverlayCanvasView? = null
     private var params: WindowManager.LayoutParams? = null
     private var touchable = false
+    private var currentRegions = emptyList<Box>()
+    var onSizeChanged: (() -> Unit)? = null
     var canvasCreations = 0L
         private set
     private val loc = IntArray(2)
@@ -128,12 +137,14 @@ class TranslationOverlay(private val service: AccessibilityService) {
     }
 
     fun show(items: List<DrawItem>, region: Box?) {
+        if (view == null && items.isEmpty()) return
         val v = view ?: OverlayCanvasView(service).also {
             val p = params()
             wm.addView(it, p)
             canvasCreations++
             view = it; params = p; touchable = false
             it.onWordTap = onWordTap
+            it.onSizeChanged = { onSizeChanged?.invoke() }
         }
         v.setItems(items, region)
     }
@@ -148,6 +159,8 @@ class TranslationOverlay(private val service: AccessibilityService) {
     fun setTouchRegions(regions: List<Box>) {
         val v = view ?: return
         val p = params ?: return
+        if (currentRegions == regions) return
+        currentRegions = regions
         val want = regions.isNotEmpty() && supportsTouchRegions
         if (want) {
             v.getLocationOnScreen(loc)
@@ -162,7 +175,7 @@ class TranslationOverlay(private val service: AccessibilityService) {
             if (!want && Build.VERSION.SDK_INT >= 34) runCatching { v.rootSurfaceControl?.setTouchableRegion(null) }
             else if (want && Build.VERSION.SDK_INT >= 34) {
                 // updateViewLayout puede reiniciar la región: se vuelve a fijar tras el relayout.
-                v.post { setTouchRegionsNow(v, regions) }
+                v.post { if (view === v && currentRegions == regions) setTouchRegionsNow(v, regions) }
             }
         }
     }
@@ -184,7 +197,7 @@ class TranslationOverlay(private val service: AccessibilityService) {
 
     fun detach() {
         view?.let { runCatching { wm.removeViewImmediate(it) } }
-        view = null; params = null; touchable = false
+        view = null; params = null; touchable = false; currentRegions = emptyList()
     }
 
     companion object {

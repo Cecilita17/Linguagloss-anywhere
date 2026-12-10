@@ -27,9 +27,8 @@ fun interface MessageTranslator {
 class ModelMissingException(val languages: List<Lang>) : Exception("Faltan modelos: ${languages.joinToString { it.code }}")
 
 /**
- * Motor de traducción intercambiable. ML Kit es el predeterminado; un motor futuro
- * (p. ej. uno de mayor calidad) solo debe implementar esta interfaz y registrarse en
- * la app. Esta versión NO incluye ningún motor externo ni de pago.
+ * Motor por pares de idiomas utilizado por el flujo local y el diccionario.
+ * Los proveedores por lotes entregan sus resultados directamente como [Translated].
  */
 interface TranslationEngine : Translator {
     val id: String

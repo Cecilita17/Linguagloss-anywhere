@@ -1,8 +1,7 @@
 package com.linguagloss.anywhere.translation
 
-import android.os.SystemClock
-import android.util.LruCache
 import com.linguagloss.anywhere.core.ChatApp
+import com.linguagloss.anywhere.core.ChatMessage
 import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.SourceSpec
 import com.linguagloss.anywhere.core.TextClassifier
@@ -16,17 +15,22 @@ import kotlinx.coroutines.launch
 /** Main-thread scheduler. One active batch; subsequent batches use the latest visible messages. */
 internal class GroqBatchCoordinator(
     private val scope: CoroutineScope,
-    private val provider: GroqTranslationProvider,
+    private val translate: suspend (List<GroqMessage>, SourceSpec, Lang, GroqOptions, ChatApp) -> Map<Int, Translated>,
     private val onResult: () -> Unit,
     private val fallback: (Collection<String>) -> Unit,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private data class Key(val source: SourceSpec, val target: Lang, val model: GroqModel, val message: GroqMessage)
     private data class Failure(val attempts: Int, val at: Long)
-    private val cache = LruCache<Key, Translated>(400)
-    private val failures = LruCache<Key, Failure>(400)
+    private class LruMap<K, V>(private val capacity: Int) : LinkedHashMap<K, V>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > capacity
+    }
+
+    private val cache = LruMap<Key, Translated>(400)
+    private val failures = LruMap<Key, Failure>(400)
     // Freeze the first verified nearby context for a text in this conversation. Scrolling
     // changes which neighbors can be read, so selecting them again would invalidate the key.
-    private val contexts = LruCache<String, List<String>>(400)
+    private val contexts = LruMap<String, List<String>>(400)
     private var job: Job? = null
     private var pending = emptySet<Key>()
     private var visible = emptyList<Key>()
@@ -39,8 +43,9 @@ internal class GroqBatchCoordinator(
         cache.get(Key(source, target, options.model, GroqMessage(text,
             if (options.context) contexts.get(text).orEmpty() else emptyList())))
 
-    fun submit(texts: List<String>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp) {
-        val eligible = texts.map { TextClassifier.isTranslatable(it) && isShareable(it) }
+    fun submit(messages: List<ChatMessage>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp) {
+        val texts = messages.map { it.text }
+        val eligible = messages.map { it.hasDirectText && TextClassifier.isTranslatable(it.text) && isShareable(it.text) }
         val excluded = texts.filterIndexed { index, _ -> !eligible[index] }
         if (options.fallback && excluded.isNotEmpty()) fallback(excluded)
         val keys = texts.mapIndexedNotNull { index, text ->
@@ -62,7 +67,7 @@ internal class GroqBatchCoordinator(
             // Batch viewport changes occurring across adjacent accessibility frames.
             delay(35)
             while (true) {
-                val now = SystemClock.elapsedRealtime()
+                val now = clock()
                 val missing = visible.filter { cache.get(it) == null }
                 val unavailable = missing.filter {
                     failures.get(it)?.let { failure -> failure.attempts >= 2 || now - failure.at < 30_000 } == true
@@ -76,7 +81,7 @@ internal class GroqBatchCoordinator(
                 if (batch.isEmpty()) break
                 pending = batch.toSet()
                 val result = try {
-                    provider.translate(batch.map { it.message }, source, target, options, app)
+                    translate(batch.map { it.message }, source, target, options, app)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -89,7 +94,7 @@ internal class GroqBatchCoordinator(
                         cache.put(key, translated)
                         failures.remove(key)
                     } else {
-                        failures.put(key, Failure((failures.get(key)?.attempts ?: 0) + 1, SystemClock.elapsedRealtime()))
+                        failures.put(key, Failure((failures.get(key)?.attempts ?: 0) + 1, clock()))
                     }
                 }
                 if (result.isNotEmpty()) onResult()
@@ -101,17 +106,23 @@ internal class GroqBatchCoordinator(
         }
     }
 
-    fun reset() {
+    fun hideViewport() { visible = emptyList() }
+
+    fun cancelWork() {
         job?.cancel()
         pending = emptySet()
         visible = emptyList()
-        contexts.evictAll()
-        failures.evictAll()
+    }
+
+    fun reset() {
+        cancelWork()
+        contexts.clear()
     }
 
     fun clear() {
         reset()
-        cache.evictAll()
+        failures.clear()
+        cache.clear()
     }
 
     private fun isShareable(text: String): Boolean = text.length in 1..700 && !sensitive.containsMatchIn(text)

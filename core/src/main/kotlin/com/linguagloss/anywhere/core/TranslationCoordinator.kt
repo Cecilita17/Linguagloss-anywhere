@@ -52,8 +52,8 @@ class TranslationCoordinator(
                         val result = semaphore.withPermit { translator.translate(k.text, spec, target, wantSpanish, cached) }
                         var accepted = false
                         synchronized(lock) {
-                            pending.remove(k)
                             if (!closed && gen == generation) {
+                                pending.remove(k)
                                 cache.put(k, result)
                                 failedAt.remove(k)
                                 accepted = true
@@ -64,8 +64,10 @@ class TranslationCoordinator(
                         throw e
                     } catch (e: Exception) {
                         synchronized(lock) {
-                            pending.remove(k)
-                            if (gen == generation) failedAt[k] = clock()
+                            if (gen == generation) {
+                                pending.remove(k)
+                                failedAt[k] = clock()
+                            }
                         }
                     }
                 }

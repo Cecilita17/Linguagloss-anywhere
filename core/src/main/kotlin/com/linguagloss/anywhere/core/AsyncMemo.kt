@@ -49,14 +49,23 @@ class AsyncMemo<K : Any, V : Any>(
                         val v = semaphore.withPermit { compute(k) }
                         var ok = false
                         synchronized(lock) {
-                            pending.remove(k)
-                            if (gen == generation) { cache[k] = Box(v); ok = true }
+                            if (gen == generation) {
+                                pending.remove(k)
+                                cache[k] = Box(v)
+                                failedAt.remove(k)
+                                ok = true
+                            }
                         }
                         if (ok) onResult()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        synchronized(lock) { pending.remove(k); if (gen == generation) failedAt[k] = clock() }
+                        synchronized(lock) {
+                            if (gen == generation) {
+                                pending.remove(k)
+                                failedAt[k] = clock()
+                            }
+                        }
                     }
                 }
             }

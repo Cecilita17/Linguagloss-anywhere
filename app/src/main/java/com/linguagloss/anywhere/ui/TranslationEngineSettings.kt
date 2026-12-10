@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ internal fun TranslationEngineSettings() {
     val repository = app.groqSettings
     val options by repository.state.collectAsState()
     val usage by repository.usage.collectAsState()
+    LaunchedEffect(repository) { withContext(Dispatchers.IO) { repository.refreshUsage() } }
     val metrics by com.linguagloss.anywhere.data.ServiceStatus.renderMetrics.collectAsState()
     val scope = rememberCoroutineScope()
     var consent by remember { mutableStateOf(false) }

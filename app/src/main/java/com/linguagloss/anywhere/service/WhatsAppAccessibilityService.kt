@@ -66,7 +66,7 @@ import kotlinx.coroutines.withContext
  *  - Solo lee nodos de com.whatsapp y com.tencent.mm, si están activadas en Ajustes (y de la
  *    conversación simulada en modo de prueba). Cada app tiene su adaptador de extracción.
  *  - Modo diccionario: la capa solo acepta toques sobre las palabras visibles (Android 14+).
- *  - Sin escaneo continuo: reacciona a eventos con debounce y throttle.
+ *  - Sin escaneo continuo: agrupa los eventos de accesibilidad por fotograma.
  *  - No realiza acciones (clics, escritura, gestos) ni modifica WhatsApp.
  *  - No escribe logs ni persiste mensajes.
  */
@@ -105,7 +105,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var activityClass: String? = null        // actividad actual de la app (solo el nombre de clase)
     private var lastTexts: Set<String> = emptySet()  // solo en RAM, para detectar cambio de conversación
     private var lastScrollAt = 0L
-    private val glossaryRevision = java.util.concurrent.atomic.AtomicLong()
     private var fullReplacements = 0L
     private var drawnItems = emptyList<DrawItem>()
     private var hits: List<WordHit> = emptyList()
@@ -113,7 +112,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var lastResult: ExtractionResult? = null
     private var hasMore = false                      // hay contenido recortado → botón "≡"
     private var readerOpen = false
-    private var epoch = 0                            // se incrementa al invalidar posiciones (scroll/conversación)
+    private var epoch = 0                            // generación de la conversación, independiente del scroll
     private var sampledColors: Map<Side, Int> = emptyMap()
     private var attemptedSides: Set<Side> = emptySet()
 
@@ -140,12 +139,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             maxConcurrent = 2,
             onResult = { scheduleRender() },
         )
-        groq = GroqBatchCoordinator(scope, linguaApp.groqProvider, ::scheduleRender, ::submitLocal)
+        groq = GroqBatchCoordinator(scope, linguaApp.groqProvider::translate, ::scheduleRender, ::submitLocal)
         glossMemo = AsyncMemo(
             scope = CoroutineScope(job + Dispatchers.Default),
             compute = { k -> wordLookupNow().brief(k.word, k.lang, WordContext(k.sentence, k.pinyin)) },
             maxConcurrent = 2,
-            onResult = { glossaryRevision.incrementAndGet(); scheduleRender() },
+            onResult = { scheduleRender() },
         )
         unitSource = UnitSource({ linguaApp.lexicon.tools }, GlossSource { word, lang, sentence, pinyin ->
             val key = GlossKey(word, lang, sentence, pinyin)
@@ -153,6 +152,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         })
         builder = OverlayBuilder(this, unitSource)
         overlay = TranslationOverlay(this)
+        overlay.onSizeChanged = ::scheduleSnapshot
         overlay.onWordTap = { onWordTapped(it, fromReader = false) }
         controls = ControlsOverlay(this, controlCallbacks)
         popup = WordPopup(this)
@@ -160,7 +160,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         scope.launch {
             linguaApp.groqSettings.state.collect {
                 if (groqOptions != it) {
-                    groq.clear()
+                    if (groqOptions.credentialRevision != it.credentialRevision || !it.enabled) groq.clear()
+                    else groq.cancelWork()
                     coordinator.cancelPending()
                     groqOptions = it
                     clearOverlay()
@@ -179,7 +180,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                     glossMemo.clear()
                     wordLookup?.clear()
                     linguaApp.lexicon.tools.clear()
-                    glossaryRevision.incrementAndGet()
                     builder.clear()
                     clearOverlay()
                     lastResult = null
@@ -291,7 +291,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         if (lex.isLoaded || lexiconJob?.isActive == true) return
         lexiconJob = scope.launch {
             val changed = withContext(Dispatchers.IO) { runCatching { lex.ensureChinese() }.getOrDefault(false) }
-            if (changed) { wordLookup = null; glossMemo.clear(); glossaryRevision.incrementAndGet(); render() }
+            if (changed) { wordLookup = null; glossMemo.clear(); render() }
         }
     }
 
@@ -494,7 +494,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val expected = currentApp?.packageName ?: packageName
         val nonChat = activityClass
         val result: ExtractionResult? = withContext(worker) {
-            val windowList = windows.orEmpty()
+            val windowList = runCatching { windows }.getOrNull().orEmpty()
             val rect = android.graphics.Rect()
             var bottom = screen.bottom
             var chat: android.view.accessibility.AccessibilityNodeInfo? = null
@@ -502,7 +502,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 for (window in windowList) {
                     if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                         window.getBoundsInScreen(rect)
-                        if (rect.bottom >= screen.bottom && rect.width() >= screen.width / 2) bottom = minOf(bottom, rect.top)
+                        if (rect.bottom >= screen.bottom - (48 * density).toInt() && rect.width() >= screen.width / 2) bottom = minOf(bottom, rect.top)
                     } else if (chat == null && window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
                         val node = window.root
                         if (node?.packageName?.toString() == expected) chat = node else recycleCompat(node)
@@ -527,7 +527,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 val visible = screen.copy(bottom = bottom)
                 val clipped = r.region?.intersection(visible)
                 val filtered = r.copy(region = clipped, messages = r.messages.filter {
-                    (clipped ?: visible).intersects(it.bounds)
+                    clipped?.intersects(it.bounds) ?: (r.region == null && visible.intersects(it.bounds))
                 })
                 if (pkg == packageName) filtered.copy(stats = r.stats.copy(app = adapter.app.displayName + " (simulado)")) else filtered
             } finally {
@@ -536,7 +536,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
 
         if (!foreground || (currentApp?.packageName ?: packageName) != expected || !isTarget(expected)) return
-        if (result == null) { clearOverlay(); lastResult = null; hits = emptyList(); return }
+        if (result == null) {
+            groq.hideViewport()
+            clearOverlay()
+            lastResult = null
+            return
+        }
         ServiceStatus.setDiagnostics(result.stats)
 
         // Otra conversación (sin desplazamiento y sin mensajes en común): cancelar lo pendiente.
@@ -580,10 +585,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
         lastResult = result
         if (settings.showTranslated && drawnItems.isNotEmpty()) {
-            val reusable = drawnItems.associateBy { it.message.relative() }
-            drawnItems = result.messages.mapIndexedNotNull { index, message ->
-                reusable[message.relative()]?.at(message, index)
-            }
+            drawnItems = reposition(drawnItems, result)
             overlay.show(drawnItems, result.region)
             hits = drawnItems.flatMap { it.hits }
             applyTouchRegions()
@@ -591,6 +593,13 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
         ensureTranslations()
         scheduleRender()
+    }
+
+    private fun reposition(items: List<DrawItem>, result: ExtractionResult): List<DrawItem> {
+        val reusable = items.associateBy { it.message.relative() }
+        return result.messages.mapIndexedNotNull { index, message ->
+            reusable[message.relative()]?.at(message, index)
+        }
     }
 
     /** Solicita lo que falte de los mensajes visibles (la capa en español solo si se muestra o está el lector abierto). */
@@ -601,7 +610,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val app = currentApp
         val texts = r.messages.map { it.text }
         if (remoteActive && app != null) {
-            if (groqOptions.hasKey) groq.submit(texts, s.sourceSpec, s.target, groqOptions, app)
+            if (groqOptions.hasKey) groq.submit(r.messages, s.sourceSpec, s.target, groqOptions, app)
             else if (groqOptions.fallback) submitLocal(texts)
         } else submitLocal(texts)
     }
@@ -635,34 +644,38 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val theme = BubbleTheme(sampledColors, isDark())
         val spec = s.sourceSpec
         if (renderJob?.isActive == true) { renderAgain = true; return }
+        val renderEpoch = epoch
         renderJob = scope.launch {
             try {
-            val useGroq = remoteActive
-            val options = groqOptions
-            val translations = r.messages.associate { (text) ->
-                text to ((if (useGroq) groq.lookup(text, spec, s.target, options) else null)
-                    ?: if (!useGroq || options.fallback) coordinator.lookup(text, spec, s.target) else null)
-            }
-            val translationOf = { text: String -> translations[text] }
-            val built: BuiltOverlay? = if (s.showTranslated) withContext(worker) { builder.build(r, s, theme, glossaryRevision.get(), translationOf) } else null
-            val entries = if (readerOpen) withContext(worker) { builder.readerEntries(r, s, translationOf) } else null
-            // Descarta resultados viejos: si cambió la instantánea o se está desplazando, no se pinta.
-            if (r != lastResult || s != settings || options != groqOptions || !foreground) return@launch
-            if (built != null) {
-                hasMore = built.hasMore
-                if (built.items.isNotEmpty() && drawnItems.none { old ->
-                        built.items.any { it.blocks === old.blocks }
-                    }) fullReplacements++
-                drawnItems = built.items
-                overlay.show(built.items, r.region)
-                hits = built.hits
-            } else { clearOverlay(); hits = emptyList() }
-            applyTouchRegions()
-            if (entries != null && readerOpen) controls.showReader(entries, theme, s.fontScale, unitSource)
-            updateControls()
-            ServiceStatus.setRenderMetrics(ServiceStatus.RenderMetrics(
-                overlay.canvasCreations, builder.layoutBuilds, fullReplacements, groq.cacheHits, groq.duplicates,
-            ))
+                val useGroq = remoteActive
+                val options = groqOptions
+                val translations = r.messages.associate { (text) ->
+                    text to ((if (useGroq) groq.lookup(text, spec, s.target, options) else null)
+                        ?: if (!useGroq || options.fallback) coordinator.lookup(text, spec, s.target) else null)
+                }
+                val translationOf = { text: String -> translations[text] }
+                val built: BuiltOverlay? = if (s.showTranslated) withContext(worker) { builder.build(r, s, theme, translationOf) } else null
+                val entries = if (readerOpen) withContext(worker) { builder.readerEntries(r, s, translationOf) } else null
+                val latest = lastResult ?: return@launch
+                if (s != settings || options != groqOptions || !foreground || renderEpoch != epoch) return@launch
+                if (built != null) {
+                    // Slow layout work can finish after the next scroll event. Commit only blocks
+                    // whose source and relative geometry are still verified by the latest scan.
+                    val updated = if (r == latest) built.items else reposition(drawnItems + built.items, latest)
+                    hasMore = updated.any { it.plan.hasMore }
+                    if (updated.isNotEmpty() && drawnItems.none { old ->
+                            updated.any { it.blocks === old.blocks }
+                        }) fullReplacements++
+                    drawnItems = updated
+                    overlay.show(updated, latest.region)
+                    hits = updated.flatMap { it.hits }
+                } else { clearOverlay(); hits = emptyList() }
+                applyTouchRegions()
+                if (entries != null && readerOpen && r == latest) controls.showReader(entries, theme, s.fontScale, unitSource)
+                updateControls()
+                ServiceStatus.setRenderMetrics(ServiceStatus.RenderMetrics(
+                    overlay.canvasCreations, builder.layoutBuilds, fullReplacements, groq.cacheHits, groq.duplicates,
+                ))
             } finally {
                 if (renderAgain) { renderAgain = false; scheduleRender() }
             }
@@ -768,6 +781,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     }
 
     private fun clearOverlay() {
+        hits = emptyList()
         drawnItems = emptyList()
         overlay.clear()
     }

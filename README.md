@@ -14,6 +14,15 @@ aprendiendo. No modifica WhatsApp ni los mensajes reales; tus contactos siguen r
 > tienen tests de lógica que pasan en CI y se probaron solo con la **conversación simulada** (estilo WhatsApp y estilo WeChat).
 > **Nada de la v0.3 se ha probado en WhatsApp ni en WeChat reales**: hay que confirmarlo en tu teléfono (ver `docs/LIMITACIONES.md`).
 
+## Novedades de la v0.4.0
+
+- WhatsApp y WeChat comparten una capa Canvas que recoloca los bloques al recibir coordenadas verificadas.
+- En **Motor de traducción**, ML Kit sigue siendo la opción predeterminada. Groq usa una clave personal cifrada y requiere consentimiento y activación por app.
+- Groq agrupa los mensajes visibles, reutiliza traducciones desde RAM y tiene un límite mensual estimado, inicialmente de USD 1.
+- El contexto de conversación está desactivado por defecto. El diagnóstico muestra reconstrucciones de la capa, aciertos en caché y solicitudes duplicadas evitadas.
+
+Ver causas, límites y matriz de pruebas manuales en [Limitaciones](docs/LIMITACIONES.md).
+
 ## Novedades de la v0.3.0
 
 - **WeChat** (`com.tencent.mm`) además de WhatsApp (`com.whatsapp`), con **adaptadores independientes** por app (`ChatAppAdapter`:
@@ -75,15 +84,14 @@ core/   Kotlin JVM puro (testeable sin Android): Pinyin* (pinyin4j + reglas), Ru
 app/    Android: AccessibilityService, NodeFlattener, overlays (Canvas), ML Kit (traducción + idioma), DataStore, UI Compose, chat simulado
 ```
 
-Flujo: evento de accesibilidad → debounce/throttle → `NodeFlattener` → `MessageExtractor` (estructura/posición, **sin ids internos de WhatsApp**;
+Flujo: evento de accesibilidad → lectura agrupada con Choreographer → `NodeFlattener` → `MessageExtractor` (estructura/posición, **sin ids internos de WhatsApp**;
 descarta citas duplicadas) → `TranslationCoordinator` (caché por mensaje+origen+destino, deduplicación, 2 tareas máx., cancelación por generación) →
 `TranslationPipeline` (detecta idioma → traduce el mensaje entero con el `TranslationEngine` → capa en español) → `LayerBuilder` + `LayeredPlanner`
 (qué capas caben) → `OverlayCanvasView`. El color de burbuja sale de `BubbleColorSampler` (ver Privacidad).
 
 ### Cambiar el motor de traducción
-`TranslationEngine` (en `core`) = `translate(text, source, target)` + `missingModels(source, target)` + `id`. ML Kit (`MlKitTranslator`) es el único
-motor incluido (local, gratis). Para probar otro, implementa la interfaz y construye tu motor en `WhatsAppAccessibilityService.onServiceConnected`
-en lugar de `MlKitTranslator`; detección, caché, capas y overlay no cambian. **No hay ningún motor externo ni de pago en esta versión.**
+ML Kit (`LocalTranslationProvider`) traduce en el dispositivo con modelos descargados. Groq (`GroqTranslationProvider`)
+recibe los lotes autorizados en la API oficial. Ambos motores entregan resultados al mismo sistema de pinyin, diccionario, lector y dibujo.
 
 Rendimiento y batería: sin escaneo continuo; con WhatsApp fuera de primer plano el servicio solo escucha cambios de ventana
 (y solo mira el *nombre de paquete*); eventos de contenido/scroll se activan dinámicamente solo con WhatsApp abierto;
@@ -116,7 +124,7 @@ Ver [`docs/INSTALACION.md`](docs/INSTALACION.md) (instalar APK, activar el servi
 ## Prueba de concepto en tu dispositivo
 
 1. Instalá la APK y completá el onboarding (idioma → descarga del modelo → activar accesibilidad).
-2. **Sin WhatsApp:** Inicio › *Modo de prueba* ON › *Abrir conversación simulada*. Deberían aparecer traducciones sobre las burbujas, el botón flotante, y desaparecer al hacer scroll (reaparecen al detenerse). La conversación incluye mensajes en inglés, mezclados, chino, una respuesta con cita y mensajes largos. Probá *Grupo*, *Oscuro*, *+ 20* (scroll), el teclado, la pulsación larga del botón y el lector `≡`.
+2. **Sin WhatsApp:** Inicio › *Modo de prueba* ON › *Abrir conversación simulada*. Deberían aparecer traducciones sobre las burbujas, el botón flotante, y actualizarse durante el scroll. La conversación incluye mensajes en inglés, mezclados, chino, una respuesta con cita y mensajes largos. Probá *Grupo*, *Oscuro*, *+ 20* (scroll), el teclado, la pulsación larga del botón y el lector `≡`.
 3. **Con WhatsApp:** abrí un chat. Revisá en Inicio › *Último análisis*:
    - `lista de mensajes: sí` y `mensajes detectados > 0` ⇒ WhatsApp expone el texto y se identifican las burbujas.
    - `0 nodos con texto` ⇒ esta versión de WhatsApp no expone el texto por accesibilidad (ver limitaciones).
@@ -129,9 +137,9 @@ Ver [`docs/INSTALACION.md`](docs/INSTALACION.md) (instalar APK, activar el servi
 pipeline de traducción, modo oscuro (guardas sobre la UI), color de burbujas, extracción y filtrado (individual, grupo, enviados/recibidos, nuevos mensajes, teclado abierto, árabe/chino, mensajes no expuestos),
 caché LRU, hora/ticks, RTL/CJK, citas/respuestas, cambios de idioma,
 desplazamiento rápido, funcionamiento sin modelo/offline, activación/desactivación (borrado de caché) y **guardas de privacidad**
-(sin logs, sin analítica/servidores, permisos mínimos, el servicio nunca ejecuta acciones, la captura de pantalla solo se usa para muestrear colores y nunca se guarda).
+(sin logs, sin analítica, conexión de traducción restringida a Groq, permisos mínimos, el servicio nunca ejecuta acciones, la captura de pantalla solo se usa para muestrear colores y nunca se guarda).
 
 ## Privacidad
 
-Todo se procesa en el dispositivo; no hay servidores, cuentas, Supabase, analítica ni logs de mensajes; la caché vive solo en RAM y se borra al
-desactivar el servicio. Para igualar el color de las burbujas se toma una captura puntual que se descarta al instante (ver `docs/LIMITACIONES.md`). Detalles y matices (p. ej. telemetría propia de ML Kit) en [`docs/LIMITACIONES.md`](docs/LIMITACIONES.md).
+ML Kit procesa el texto en el dispositivo. Groq procesa externamente el texto visible de las apps que autorices.
+La clave personal está cifrada. La app no registra contenido ni incorpora analítica, y la caché de conversaciones vive en RAM. Para igualar el color de las burbujas se toma una captura puntual que se descarta al instante (ver `docs/LIMITACIONES.md`). Detalles y matices (p. ej. telemetría propia de ML Kit) en [`docs/LIMITACIONES.md`](docs/LIMITACIONES.md).

@@ -23,6 +23,8 @@ data class ChatMessage(
     val bounds: Box,
     val side: Side,
     val avoid: List<Box> = emptyList(),
+    /** True when the adapter read a text property, rather than an inferred accessibility label. */
+    val hasDirectText: Boolean = true,
 )
 
 data class ExtractionResult(

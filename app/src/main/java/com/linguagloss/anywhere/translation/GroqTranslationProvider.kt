@@ -58,12 +58,12 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
             val usage = json?.optJSONObject("usage")
             val input = usage?.optLong("prompt_tokens", -1) ?: -1
             val output = usage?.optLong("completion_tokens", -1) ?: -1
-            if (input >= 0 && output >= 0) {
+            if (result.code in 200..299 && input >= 0 && output >= 0) {
                 settings.settle(period, reserved, options.model.price(input, output), input, output)
             }
             result
         } ?: return@withLock emptyMap()
-        if (response.code == 429) {
+        if (response.code == 429 || response.code >= 500) {
             blockedUntil = android.os.SystemClock.elapsedRealtime() + response.retrySeconds * 1000
         }
         val choice = response.json?.optJSONArray("choices")?.optJSONObject(0) ?: return@withLock emptyMap()
