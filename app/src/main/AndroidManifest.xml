@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Solo para descargar los modelos de traducción de ML Kit. Los mensajes nunca salen del dispositivo. -->
+    <!-- Descargas de ML Kit y acceso opcional a Groq tras consentimiento. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Para poder abrir WhatsApp desde la app (visibilidad de paquetes, Android 11+). -->

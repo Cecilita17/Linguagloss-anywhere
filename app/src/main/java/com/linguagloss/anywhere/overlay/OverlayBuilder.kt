@@ -5,6 +5,7 @@ import android.util.TypedValue
 import com.linguagloss.anywhere.core.BubbleColors
 import com.linguagloss.anywhere.core.BubblePalette
 import com.linguagloss.anywhere.core.Box
+import com.linguagloss.anywhere.core.ChatMessage
 import com.linguagloss.anywhere.core.ExtractionResult
 import com.linguagloss.anywhere.core.Layer
 import com.linguagloss.anywhere.core.LayerBuilder
@@ -16,7 +17,28 @@ import com.linguagloss.anywhere.core.Translated
 import com.linguagloss.anywhere.core.UserSettings
 
 /** Un mensaje listo para pintar: capas apiladas sobre un relleno del color de la burbuja. */
-class DrawItem(val plan: LayeredPlan, val blocks: List<Block>, val palette: BubblePalette, val hits: List<WordHit> = emptyList())
+class DrawItem(
+    val plan: LayeredPlan, val blocks: List<Block>, val palette: BubblePalette,
+    val hits: List<WordHit>, val message: ChatMessage,
+) {
+    fun at(message: ChatMessage, index: Int): DrawItem {
+        val dx = message.bounds.left - this.message.bounds.left
+        val dy = message.bounds.top - this.message.bounds.top
+        val moved = plan.copy(fill = plan.fill.offset(dx, dy), textBox = plan.textBox.offset(dx, dy),
+            clipOut = plan.clipOut.map { it.offset(dx, dy) })
+        return DrawItem(moved, blocks, palette, hits.map {
+            it.copy(box = it.box.offset(dx, dy), group = "m$index:" + it.group.substringAfter(':'))
+        }, message)
+    }
+}
+
+private fun Box.offset(dx: Int, dy: Int) = Box(left + dx, top + dy, right + dx, bottom + dy)
+
+internal fun ChatMessage.relative(): ChatMessage {
+    val dx = -bounds.left
+    val dy = -bounds.top
+    return copy(bounds = bounds.offset(dx, dy), avoid = avoid.filter { it.intersects(bounds) }.map { it.offset(dx, dy) })
+}
 
 class BuiltOverlay(val items: List<DrawItem>, val hasMore: Boolean) {
     /** Palabras tocables visibles (coordenadas de pantalla). */
@@ -37,6 +59,14 @@ class OverlayBuilder(context: Context, source: UnitSource) {
     private val metrics = context.resources.displayMetrics
     private val measurer = AndroidLayerMeasurer(source)
     private val planner = LayeredPlanner(measurer, metrics.density)
+    private data class Key(val message: ChatMessage, val layers: List<Layer>, val spanish: String?,
+        val palette: BubblePalette, val size: Float, val sameLanguage: Boolean, val glossaryRevision: Long)
+    private val layouts = android.util.LruCache<Key, DrawItem>(180)
+
+    fun clear() = layouts.evictAll()
+
+    @Volatile var layoutBuilds = 0L
+        private set
 
     fun baseSize(settings: UserSettings): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f * settings.fontScale, metrics)
@@ -45,6 +75,7 @@ class OverlayBuilder(context: Context, source: UnitSource) {
         extraction: ExtractionResult,
         settings: UserSettings,
         theme: BubbleTheme,
+        glossaryRevision: Long,
         translationOf: (String) -> Translated?,
     ): BuiltOverlay {
         val baseSize = baseSize(settings)
@@ -55,15 +86,26 @@ class OverlayBuilder(context: Context, source: UnitSource) {
             val layers = LayerBuilder.wanted(settings, t)
             // Sin nada que añadir (nombre propio, mensaje ya en el idioma de aprendizaje sin pinyin): se deja el original.
             if (layers.size == 1 && layers[0].kind == LayerKind.TARGET && layers[0].text.trim() == m.text.trim()) continue
-            val plan = planner.plan(
-                m, layers, baseSize, minAbsoluteSizePx = 11f * metrics.density,
-                preferSpanish = LayerBuilder.isSameLanguage(settings, t),
-            ) ?: continue
             val palette = theme.palette(m.side)
+            val relative = m.relative()
+            val sameLanguage = LayerBuilder.isSameLanguage(settings, t)
+            val key = Key(relative, layers, t.spanish, palette, baseSize, sameLanguage,
+                if (layers.any { it.annotated }) glossaryRevision else 0)
+            val saved = layouts.get(key)
+            if (saved != null) {
+                items += saved.at(m, index)
+                hasMore = hasMore || saved.plan.hasMore
+                continue
+            }
+            val plan = planner.plan(relative, layers, baseSize, minAbsoluteSizePx = 11f * metrics.density,
+                preferSpanish = sameLanguage) ?: continue
             val blocks = LayerBlocks.build(plan.layers, plan.sizePx, plan.textBox.width, plan.maxLines, palette, measurer)
             val hits = LayerBlocks.hits(blocks, plan.textBox.left, plan.textBox.top, plan.gapPx, t.spanish, "m$index")
                 .filter { h -> plan.clipOut.none { it.intersects(h.box) } && plan.textBox.intersects(h.box) }
-            items += DrawItem(plan, blocks, palette, hits)
+            val layout = DrawItem(plan, blocks, palette, hits, relative)
+            layoutBuilds++
+            layouts.put(key, layout)
+            items += layout.at(m, index)
             if (plan.hasMore) hasMore = true
         }
         return BuiltOverlay(items, hasMore)

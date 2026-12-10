@@ -15,7 +15,7 @@ import kotlinx.coroutines.tasks.await
 class ModelManager {
     private val remote get() = RemoteModelManager.getInstance()
 
-    private fun model(lang: Lang) = TranslateRemoteModel.Builder(MlKitTranslator.mlCode(lang)).build()
+    private fun model(lang: Lang) = TranslateRemoteModel.Builder(LocalTranslationProvider.mlCode(lang)).build()
 
     /** Idiomas con modelo en el dispositivo. El inglés se trata como siempre disponible (idioma pivote). */
     suspend fun downloadedLanguages(): Set<Lang> {
@@ -32,8 +32,8 @@ class ModelManager {
     /** Descarga los modelos del par (si faltan). Lanza excepción si no hay red. */
     suspend fun download(source: Lang, target: Lang) {
         val options = TranslatorOptions.Builder()
-            .setSourceLanguage(MlKitTranslator.mlCode(source))
-            .setTargetLanguage(MlKitTranslator.mlCode(target))
+            .setSourceLanguage(LocalTranslationProvider.mlCode(source))
+            .setTargetLanguage(LocalTranslationProvider.mlCode(target))
             .build()
         val client = Translation.getClient(options)
         try {

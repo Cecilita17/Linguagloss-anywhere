@@ -15,7 +15,7 @@ import com.google.mlkit.nl.translate.Translator as MlTranslator
  * Para añadir otro motor en el futuro basta con implementar [TranslationEngine] (id + translate +
  * missingModels) y construirlo en el servicio en lugar de este; el resto del flujo no cambia.
  */
-class MlKitTranslator(private val models: ModelManager) : TranslationEngine {
+class LocalTranslationProvider(private val models: ModelManager) : TranslationEngine {
     override val id: String = "mlkit"
 
     private val translators = LinkedHashMap<String, MlTranslator>()

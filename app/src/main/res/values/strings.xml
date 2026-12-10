@@ -3,5 +3,5 @@
     <string name="app_name">LinguaGloss Anywhere</string>
     <string name="service_label">LinguaGloss Anywhere</string>
     <string name="sim_label">Conversación simulada</string>
-    <string name="service_description">Lee en pantalla únicamente los mensajes de texto visibles de WhatsApp y WeChat (las apps que actives) para dibujar su traducción encima, de forma local en tu teléfono. No modifica, escribe ni envía mensajes, no guarda conversaciones y no envía nada a Internet.</string>
+    <string name="service_description">Lee en pantalla únicamente los mensajes de texto visibles de WhatsApp y WeChat (las apps que actives) para dibujar su traducción encima, con ML Kit local por defecto. Con tu consentimiento, Groq procesa los mensajes visibles de las apps que elijas en un servicio externo. La app no escribe en el chat ni guarda el historial.</string>
 </resources>

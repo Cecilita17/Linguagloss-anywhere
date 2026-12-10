@@ -22,7 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import android.widget.Toast
-import com.linguagloss.anywhere.data.SessionCache
+import com.linguagloss.anywhere.data.ServiceStatus
 
 @Composable
 fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
@@ -48,17 +48,17 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
                 "• No lee tu campo de escritura, contraseñas, notificaciones ni otras apps.\n" +
                 "• No guarda nombres, números de teléfono ni historial de conversaciones.\n" +
                 "• No escribe los mensajes en ningún registro (log).\n" +
-                "• No usa analítica, cuentas, servidores propios ni APIs de traducción.",
+                "• No usa analítica, cuentas, servidores propios ni procesamiento externo con ML Kit.",
             )
         }
         SectionCard("Dónde se procesa") {
-            Text("Todo ocurre en tu teléfono. La traducción usa modelos de ML Kit descargados en el dispositivo; " +
-                "el permiso de Internet se usa solo para descargar esos modelos. Las traducciones se guardan en memoria RAM " +
-                "y se borran al desactivar el servicio.")
+            Text("ML Kit procesa los mensajes en tu teléfono y es el motor predeterminado. " +
+                "Al autorizar Groq para una app, se envía el texto visible a ese servicio externo. El contexto adicional es opcional. " +
+                "La clave personal se cifra con Android Keystore. El consumo se guarda como cifras y las traducciones quedan en RAM.")
         }
         SectionCard("Captura de pantalla puntual (solo colores)") {
             Text("Para que la traducción tenga el mismo color que cada burbuja, el servicio toma una captura momentánea con " +
-                "las traducciones ocultas y lee unos pocos píxeles junto a cada mensaje. La captura se descarta al instante: " +
+                "la capa aún vacía y lee unos pocos píxeles junto a cada mensaje. La captura se descarta al instante: " +
                 "no se guarda, no se muestra y no sale del teléfono. Si tu Android no lo permite, se usan colores estándar de la app.")
         }
         SectionCard("Modo diccionario") {
@@ -78,7 +78,7 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
                 Text("Abrir ajustes de accesibilidad (activar / desactivar)")
             }
             OutlinedButton(
-                onClick = { SessionCache.cache.clear(); Toast.makeText(ctx, "Caché de traducciones borrada", Toast.LENGTH_SHORT).show() },
+                onClick = { ServiceStatus.clearCaches(); Toast.makeText(ctx, "Caché de traducciones borrada", Toast.LENGTH_SHORT).show() },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Borrar caché de traducciones ahora") }
             OutlinedButton(onClick = { vm.deleteAllModels() }, modifier = Modifier.fillMaxWidth()) {

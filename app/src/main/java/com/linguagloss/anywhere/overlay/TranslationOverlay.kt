@@ -106,6 +106,8 @@ class TranslationOverlay(private val service: AccessibilityService) {
     private var view: OverlayCanvasView? = null
     private var params: WindowManager.LayoutParams? = null
     private var touchable = false
+    var canvasCreations = 0L
+        private set
     private val loc = IntArray(2)
 
     var onWordTap: ((WordHit) -> Unit)? = null
@@ -129,6 +131,7 @@ class TranslationOverlay(private val service: AccessibilityService) {
         val v = view ?: OverlayCanvasView(service).also {
             val p = params()
             wm.addView(it, p)
+            canvasCreations++
             view = it; params = p; touchable = false
             it.onWordTap = onWordTap
         }

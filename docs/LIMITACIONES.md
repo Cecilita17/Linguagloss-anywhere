@@ -80,8 +80,8 @@
 - Los saltos de línea y los emojis iniciales/finales se restauran si el motor los pierde, pero no se garantiza en todos los casos.
 
 ## Privacidad: matices
-- Los mensajes **no salen del teléfono** y la app no tiene logs, analítica ni servidores propios (hay tests que lo comprueban en el código).
-- Permiso `INTERNET`: solo para descargar modelos. El SDK de ML Kit/Google Play Services puede enviar a Google métricas técnicas propias del SDK
+- Con ML Kit los mensajes **se procesan en el teléfono** y la app no tiene logs, analítica ni servidores propios (hay tests que lo comprueban en el código).
+- Permiso `INTERNET`: descargas de modelos y traducción externa si se autoriza Groq. El SDK de ML Kit/Google Play Services puede enviar a Google métricas técnicas propias del SDK
   (no el texto traducido, según su documentación); eso no está bajo control de esta app.
 - **Captura de pantalla (`canTakeScreenshot`).** Se usa **solo** para leer el color de fondo de las burbujas (unos píxeles). La captura se copia, se muestrea y se libera de inmediato: no se guarda en disco,
   no se muestra, no se envía ni se reutiliza. Hay un test que impide guardarla o usarla desde otro archivo. Si prefieres no concederlo, desactiva y reactiva el servicio tras quitar la capacidad (no hay interruptor en la app).
@@ -96,3 +96,47 @@
 - **Menú rápido / lector:** ventanas interactivas propias; un toque fuera las cierra y no llega a WhatsApp. *Desactivar traducción* apaga el servicio lógico: se reactiva desde la app.
 - Los servicios de accesibilidad pueden no ser aceptados por Google Play; el proyecto está pensado para instalación directa de la APK.
 - Las pruebas instrumentadas (en dispositivo) no están incluidas; las de `core` cubren la lógica sin Android, y la conversación simulada sirve para pruebas manuales.
+
+## Desplazamiento, teclado y Groq (0.4)
+
+El servicio anterior vaciaba el Canvas al recibir scroll y esperaba a que cesaran los
+eventos. Combinaba esperas de 100–200 ms, comprobaciones de estabilidad y un borrado
+adicional para muestrear colores. Al abrir el teclado, la raíz activa también podía
+corresponder a la ventana del IME.
+
+Ahora se agrupan las lecturas con Choreographer, se verifica el paquete de la ventana
+y se recorta el área bajo el teclado. Cada lectura recoloca los bloques compatibles
+con las coordenadas verificadas. Los bloques que ya no se pueden ubicar salen de la
+capa. La nueva lista se aplica en el Canvas existente en una única actualización.
+El diagnóstico muestra cuántos Canvas se crearon, cuántas maquetaciones se calcularon
+y cuántas veces el conjunto dibujado se reemplazó sin conservar bloques.
+
+Groq usa lotes de hasta ocho mensajes, con un máximo de 1.000 caracteres de origen por
+lote, concurrencia de uno y validación de esquema e identificadores. La caché incluye
+el modo de idioma de origen, destino, modelo, texto y contexto seleccionado. El
+contexto está apagado por defecto y, cuando se activa, conserva hasta dos mensajes
+vecinos visibles por texto. Las traducciones y las ayudas lingüísticas usan cachés
+LRU en RAM. Las definiciones se consultan localmente, incluso con Groq seleccionado.
+
+Los modelos GPT OSS 20B y 120B admiten salidas estructuradas. Los precios se estiman
+con tarifas publicadas por millón de tokens (20B USD 0,17/0,36 y 120B USD 0,33/0,71
+para entrada/salida). Se reserva una estimación antes de enviar el lote y se concilia
+con los tokens que devuelve Groq. Un fallo ambiguo de red puede conservar la reserva.
+El límite mensual local empieza en USD 1 y es independiente de la facturación de
+Groq. La verificación de conexión consulta el catálogo de modelos y no traduce texto.
+
+El servicio depende de la geometría que exponen WhatsApp, WeChat y Android. Si la
+geometría no puede verificarse o una burbuja cambia de tamaño, puede haber un intervalo
+breve antes de que se vuelva a dibujar. La detección de cambios de conversación sin
+identificadores estables es heurística. Los filtros de texto omiten patrones
+reconocibles de datos sensibles, pero no pueden identificar todos los datos personales
+que aparezcan en el cuerpo del mensaje.
+
+Para validar en un teléfono, habilitar ambos adaptadores y recorrer el mismo tramo
+varias veces a velocidad lenta y rápida, abrir y cerrar el teclado, recibir un mensaje
+y cambiar de conversación. Revisar el pinyin, tocar palabras completas y comprobar los
+contadores. Con Groq consentido por separado en cada app, repetir con texto multilingüe,
+sin red, con una clave inválida y con un límite de USD 0, activando y desactivando el
+respaldo. Al volver a mensajes en caché, deben aumentar los aciertos sin aumentar las
+solicitudes. Las pruebas de CI y el chat simulado no verifican el comportamiento en
+dispositivos físicos ni miden calidad o latencia de Groq.

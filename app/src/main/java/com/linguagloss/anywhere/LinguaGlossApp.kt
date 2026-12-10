@@ -10,6 +10,8 @@ import com.linguagloss.anywhere.translation.ModelManager
 class LinguaGlossApp : Application() {
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(this) }
     val modelManager: ModelManager by lazy { ModelManager() }
+    val groqSettings by lazy { com.linguagloss.anywhere.translation.GroqSettings(this) }
+    val groqProvider by lazy { com.linguagloss.anywhere.translation.GroqTranslationProvider(groqSettings) }
     val lexicon: LexiconHolder = LexiconHolder()
 }
 

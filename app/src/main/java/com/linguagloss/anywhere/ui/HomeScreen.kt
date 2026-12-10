@@ -69,6 +69,7 @@ fun HomeScreen(
     val ctx = LocalContext.current
     val service = rememberServiceState()
     val models by vm.modelState.collectAsState()
+    val renderMetrics by ServiceStatus.renderMetrics.collectAsState()
     val diag by ServiceStatus.diagnostics.collectAsState()
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -133,6 +134,8 @@ fun HomeScreen(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+
+        TranslationEngineSettings()
 
         // Idiomas
         SectionCard("Idiomas") {
@@ -243,6 +246,7 @@ fun HomeScreen(
             }
             // «Último análisis»: solo contadores por app (nunca texto, nombres ni contenido).
             Text("Último análisis", style = MaterialTheme.typography.labelLarge)
+            Text("Canvas creados: ${renderMetrics.canvasCreations} · maquetaciones: ${renderMetrics.layoutBuilds} · reemplazos completos: ${renderMetrics.fullReplacements}")
             if (diag.isEmpty()) {
                 Text("Sin análisis todavía. Abre una conversación con el servicio activo.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

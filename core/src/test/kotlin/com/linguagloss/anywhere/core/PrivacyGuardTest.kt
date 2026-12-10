@@ -30,12 +30,20 @@ class PrivacyGuardTest {
 
     @Test fun noAnalyticsOrServers() {
         val forbidden = listOf("firebase", "crashlytics", "supabase", "vercel", "sentry", "amplitude",
-            "mixpanel", "okhttp", "retrofit", "HttpURLConnection", "java.net.URL(")
+            "mixpanel", "okhttp", "retrofit")
         val files = sources() + File(root, "app/build.gradle.kts") + File(appMain, "AndroidManifest.xml")
         for (f in files) {
             val text = f.readText().lowercase()
             for (token in forbidden) assertFalse(text.contains(token.lowercase()), "${f.name} menciona '$token'")
         }
+    }
+
+    @Test fun onlyGroqProviderOpensNetworkConnections() {
+        val users = sources().filter { it.readText().contains(".openConnection(") }
+        assertEquals(listOf("GroqTranslationProvider.kt"), users.map { it.name })
+        val provider = users.single().readText()
+        assertTrue(provider.contains("https://api.groq.com/openai/v1/"))
+        assertTrue(provider.contains("instanceFollowRedirects = false"))
     }
 
     @Test fun manifestPermissionsAreMinimal() {
