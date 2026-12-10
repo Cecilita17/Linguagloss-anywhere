@@ -61,8 +61,9 @@ internal class GroqBatchCoordinator(
         }.distinct()
         cacheHits += keys.count { it !in visible && cache.get(it) != null }
         duplicates += keys.count { it in pending }
+        val changed = keys.toSet() != visible.toSet()
         visible = keys
-        if (job?.isActive == true) return
+        if (!changed || job?.isActive == true) return
         job = scope.launch {
             // Batch viewport changes occurring across adjacent accessibility frames.
             delay(35)

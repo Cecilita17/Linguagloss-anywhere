@@ -139,7 +139,11 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             maxConcurrent = 2,
             onResult = { scheduleRender() },
         )
-        groq = GroqBatchCoordinator(scope, linguaApp.groqProvider::translate, ::scheduleRender, ::submitLocal)
+        groq = GroqBatchCoordinator(scope, { messages, source, target, options, app ->
+            if (settings.enabled && isTarget(app.packageName) && foregroundPackage() == app.packageName) {
+                linguaApp.groqProvider.translate(messages, source, target, options, app)
+            } else emptyMap()
+        }, ::scheduleRender, ::submitLocal)
         glossMemo = AsyncMemo(
             scope = CoroutineScope(job + Dispatchers.Default),
             compute = { k -> wordLookupNow().brief(k.word, k.lang, WordContext(k.sentence, k.pinyin)) },
@@ -402,30 +406,27 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun applicationWindow(list: List<AccessibilityWindowInfo>): AccessibilityWindowInfo? {
+        var best: AccessibilityWindowInfo? = null
+        for (window in list) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            if (window.isActive) return window
+            if (best == null || window.layer > best.layer) best = window
+        }
+        return best
+    }
+
     /** Solo se lee el nombre de paquete de la ventana de aplicación activa. */
     private fun foregroundPackage(): String? {
-        val list = try { windows } catch (e: Exception) { null }
-        var best: AccessibilityWindowInfo? = null
-        if (!list.isNullOrEmpty()) {
-            for (w in list) {
-                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
-                if (w.isActive) { best = w; break }
-                if (best == null || w.layer > best.layer) best = w
-            }
+        val list = runCatching { windows }.getOrNull().orEmpty()
+        val window = applicationWindow(list)
+        val root = if (window == null) rootInActiveWindow else window.root
+        return try {
+            root?.packageName?.toString()
+        } finally {
+            recycleCompat(root)
+            list.forEach { recycleCompat(it) }
         }
-        val pkg = if (best != null) {
-            val r = best.root
-            val p = r?.packageName?.toString()
-            recycleCompat(r)
-            p
-        } else {
-            val r = rootInActiveWindow
-            val p = r?.packageName?.toString()
-            recycleCompat(r)
-            p
-        }
-        list?.forEach { recycleCompat(it) }
-        return pkg
     }
 
     // ------------------------------------------------------------------ conversación / scroll
@@ -497,21 +498,18 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             val windowList = runCatching { windows }.getOrNull().orEmpty()
             val rect = android.graphics.Rect()
             var bottom = screen.bottom
-            var chat: android.view.accessibility.AccessibilityNodeInfo? = null
-            try {
+            val appWindow = applicationWindow(windowList)
+            val root = try {
                 for (window in windowList) {
                     if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                         window.getBoundsInScreen(rect)
                         if (rect.bottom >= screen.bottom - (48 * density).toInt() && rect.width() >= screen.width / 2) bottom = minOf(bottom, rect.top)
-                    } else if (chat == null && window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                        val node = window.root
-                        if (node?.packageName?.toString() == expected) chat = node else recycleCompat(node)
                     }
                 }
+                if (appWindow == null) rootInActiveWindow else appWindow.root
             } finally {
                 windowList.forEach { recycleCompat(it) }
-            }
-            val root = chat ?: rootInActiveWindow ?: return@withContext null
+            } ?: return@withContext null
             try {
                 val pkg = root.packageName?.toString()
                 if (pkg != expected) return@withContext null
@@ -577,7 +575,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             val startEpoch = epoch
             scope.launch {
                 val got = sampler.sample(result.messages, screen, density)
-                if (foreground && startEpoch == epoch && got.isNotEmpty()) {
+                if (foreground && startEpoch == epoch && lastResult?.messages == result.messages && got.isNotEmpty()) {
                     sampledColors = sampledColors + got
                     scheduleRender()
                 }
