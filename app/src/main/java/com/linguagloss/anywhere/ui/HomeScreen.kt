@@ -42,6 +42,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.linguagloss.anywhere.R
+import com.linguagloss.anywhere.core.ChatApp
 import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.OverlayTheme
 import com.linguagloss.anywhere.core.UserSettings
@@ -115,12 +116,22 @@ fun HomeScreen(
         SectionCard("Traducción") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Traducir WhatsApp", style = MaterialTheme.typography.titleSmall)
-                    Text("Muestra las traducciones sobre los mensajes. No cambia nada en WhatsApp.",
+                    Text("Traducir chats", style = MaterialTheme.typography.titleSmall)
+                    Text("Muestra las traducciones sobre los mensajes. No cambia nada en WhatsApp ni en WeChat.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = s.enabled, onCheckedChange = { v -> vm.update { it.copy(enabled = v) } })
             }
+        }
+
+        // Aplicaciones compatibles (interruptores independientes)
+        SectionCard("Aplicaciones compatibles") {
+            SwitchRow("WhatsApp", "com.whatsapp", s.whatsappEnabled) { v -> vm.update { it.withApp(ChatApp.WHATSAPP, v) } }
+            SwitchRow("WeChat", "com.tencent.mm", s.wechatEnabled) { v -> vm.update { it.withApp(ChatApp.WECHAT, v) } }
+            Text(
+                "El servicio solo lee las apps activadas aquí. Desactivar una quita al instante sus superposiciones.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         // Idiomas
@@ -171,6 +182,24 @@ fun HomeScreen(
         // Visualización
         SectionCard("Visualización") {
             InterlinearPicker(s) { mode -> vm.setInterlinear(mode) }
+            Text("Formato interlineal por palabras", style = MaterialTheme.typography.labelLarge)
+            SwitchRow(
+                "Mostrar pinyin", if (s.target.hasPronunciation) "Arriba de cada palabra, con marcas tonales" else "Solo disponible para chino",
+                checked = s.showPronunciation && s.target.hasPronunciation, enabled = s.target.hasPronunciation,
+            ) { v -> vm.update { it.copy(showPronunciation = v) } }
+            SwitchRow("Mostrar traducción por palabra", "Significado breve en español debajo de cada palabra", s.showWordGloss) { v ->
+                vm.update { it.copy(showWordGloss = v) }
+            }
+            SwitchRow("Mostrar traducción completa de la oración", "Traducción al español de todo el mensaje", s.showSpanish) { v ->
+                vm.update { it.copy(showSpanish = v) }
+            }
+            SwitchRow(
+                "Modo diccionario",
+                if (com.linguagloss.anywhere.overlay.TranslationOverlay.supportsTouchRegions)
+                    "Toca una palabra traducida para ver su significado. También se alterna desde el botón flotante (mantener pulsado)."
+                else "En esta versión de Android se usa dentro del lector ampliado (≡).",
+                s.dictionaryMode,
+            ) { v -> vm.update { it.copy(dictionaryMode = v) } }
             Text("Tamaño de letra: ${(s.fontScale * 100).roundToInt()} %", style = MaterialTheme.typography.labelLarge)
             Slider(
                 value = s.fontScale,
@@ -188,12 +217,15 @@ fun HomeScreen(
                 }
             }
             Text(
-                "Solo se usa si no se puede leer el color real de las burbujas de WhatsApp.",
+                "Solo se usa si no se puede leer el color real de las burbujas de WhatsApp o WeChat.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        Button(onClick = { openWhatsApp(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir WhatsApp") }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { openChatApp(ctx, ChatApp.WHATSAPP) }, modifier = Modifier.weight(1f), enabled = s.whatsappEnabled) { Text("Abrir WhatsApp") }
+            Button(onClick = { openChatApp(ctx, ChatApp.WECHAT) }, modifier = Modifier.weight(1f), enabled = s.wechatEnabled) { Text("Abrir WeChat") }
+        }
 
         // Pruebas y diagnóstico
         SectionCard("Prueba sin chats reales") {
@@ -205,18 +237,26 @@ fun HomeScreen(
                 }
                 Switch(checked = s.testMode, onCheckedChange = { v -> vm.update { it.copy(testMode = v) } })
             }
-            OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, SimulatedChatActivity::class.java)) }) {
-                Text("Abrir conversación simulada")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { SimulatedChatActivity.open(ctx, ChatApp.WHATSAPP) }) { Text("Simular WhatsApp") }
+                OutlinedButton(onClick = { SimulatedChatActivity.open(ctx, ChatApp.WECHAT) }) { Text("Simular WeChat") }
             }
-            val d = diag
-            Text(
-                if (d == null) "Diagnóstico: sin análisis todavía. Abre una conversación con el servicio activo."
-                else "Último análisis: ${d.nodes} nodos · ${d.textNodes} con texto · lista de mensajes: " +
-                    (if (d.listFound) "sí" else "no (modo alternativo)") + " · campo de escritura: " +
-                    (if (d.editableFound) "sí" else "no") + " · mensajes detectados: ${d.messages} " +
-                    "(${d.received} recibidos, ${d.sent} enviados)",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // «Último análisis»: solo contadores por app (nunca texto, nombres ni contenido).
+            Text("Último análisis", style = MaterialTheme.typography.labelLarge)
+            if (diag.isEmpty()) {
+                Text("Sin análisis todavía. Abre una conversación con el servicio activo.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            for ((app, d) in diag.toSortedMap()) {
+                Text(
+                    "$app: ${d.nodes} nodos · ${d.textNodes} con texto · lista de mensajes: " +
+                        (if (d.listFound) "sí" else "no (modo alternativo)") + " · campo de escritura: " +
+                        (if (d.editableFound) "sí" else "no") +
+                        (if (app.startsWith("WeChat")) " · avatares: ${d.avatars}" else "") +
+                        " · mensajes detectados: ${d.messages} (${d.received} recibidos, ${d.sent} enviados)",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         OutlinedButton(onClick = onPrivacy, modifier = Modifier.fillMaxWidth()) { Text("Privacidad") }

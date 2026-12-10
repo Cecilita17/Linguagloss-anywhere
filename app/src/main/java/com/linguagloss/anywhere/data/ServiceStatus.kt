@@ -3,6 +3,7 @@ package com.linguagloss.anywhere.data
 import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
+import com.linguagloss.anywhere.core.ChatApp
 import com.linguagloss.anywhere.core.ExtractionStats
 import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.TranslationCache
@@ -17,9 +18,9 @@ object ServiceStatus {
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
-    private val _diagnostics = MutableStateFlow<ExtractionStats?>(null)
-    /** Solo contadores del último análisis (nunca texto de mensajes). */
-    val diagnostics: StateFlow<ExtractionStats?> = _diagnostics.asStateFlow()
+    private val _diagnostics = MutableStateFlow<Map<String, ExtractionStats>>(emptyMap())
+    /** Solo contadores del último análisis de cada app (nunca texto de mensajes ni nombres). */
+    val diagnostics: StateFlow<Map<String, ExtractionStats>> = _diagnostics.asStateFlow()
 
     private val _missing = MutableStateFlow<Set<Lang>>(emptySet())
     /** Idiomas detectados en mensajes para los que falta el modelo de traducción. */
@@ -32,8 +33,11 @@ object ServiceStatus {
     /** true mientras la pantalla de conversación simulada está visible (modo de prueba). */
     @Volatile var simChatVisible: Boolean = false
 
-    fun setConnected(value: Boolean) { _connected.value = value; if (!value) _diagnostics.value = null }
-    fun setDiagnostics(stats: ExtractionStats) { _diagnostics.value = stats }
+    /** Estilo de la conversación simulada (modo de prueba): imita WhatsApp o WeChat. */
+    @Volatile var simStyle: ChatApp = ChatApp.WHATSAPP
+
+    fun setConnected(value: Boolean) { _connected.value = value; if (!value) _diagnostics.value = emptyMap() }
+    fun setDiagnostics(stats: ExtractionStats) { _diagnostics.value = _diagnostics.value + (stats.app to stats) }
 
     fun isEnabledInSystem(context: Context): Boolean {
         val expected = ComponentName(context, WhatsAppAccessibilityService::class.java)

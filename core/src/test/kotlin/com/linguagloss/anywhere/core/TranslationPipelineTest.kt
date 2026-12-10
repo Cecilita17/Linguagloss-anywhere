@@ -49,7 +49,9 @@ class TranslationPipelineTest {
         val engine = FakeEngine()
         val p = TranslationPipeline(engine, detector(mapOf("See you tomorrow at the office" to listOf(LangGuess("en", 0.95f)))))
         val r = p.translate("See you tomorrow at the office", auto, Lang.ENGLISH, false, null)
-        assertEquals("See you tomorrow at the office", r.target); assertTrue(engine.calls.isEmpty())
+        assertEquals("See you tomorrow at the office", r.target)
+        // El mensaje no se traduce al idioma destino; solo se añade su traducción al español.
+        assertTrue(engine.calls.all { it.third == Lang.SPANISH }); assertTrue(r.spanish!!.startsWith("[en>es]"))
     }
 
     @Test fun spanishLayerIsTheOriginalWhenAlreadySpanish() = runTest {

@@ -17,11 +17,17 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.content.Context
+import android.content.Intent
+import android.widget.ImageView
+import com.linguagloss.anywhere.core.ChatApp
 import com.linguagloss.anywhere.data.ServiceStatus
 
 /**
  * Conversación FICTICIA que imita la estructura de WhatsApp (lista desplazable,
  * burbujas con hora, nombres de remitente en grupos, campo de escritura inferior)
+ * o la de WeChat (avatares a cada lado, horas centradas, nombre encima de la burbuja en
+ * grupos, cita debajo de la burbuja y barra con voz / emoji / +)
  * para probar el servicio sin leer chats reales. El servicio solo la procesa si
  * el "modo de prueba" está activado en ajustes.
  */
@@ -32,6 +38,7 @@ class SimulatedChatActivity : Activity() {
 
     private var group = false
     private var dark = false
+    private var style = ChatApp.WHATSAPP
     private lateinit var messagesBox: LinearLayout
     private lateinit var root: LinearLayout
     private lateinit var scroll: ScrollView
@@ -64,27 +71,59 @@ class SimulatedChatActivity : Activity() {
         Msg(Kind.RECEIVED, "Wei", "我觉得七点在市中心的那家新餐厅见面比较方便，大家觉得怎么样？如果有人想早一点到，也可以先去旁边的咖啡店坐一会儿。", "10:49"),
     )
 
+    // Conversación de prueba estilo WeChat: mensajes originales en chino (también de varias líneas), otros idiomas y una cita.
+    private val wechatBase = listOf(
+        Msg(Kind.RECEIVED, "王伟", "我今天想去超市。", "下午3:20"),
+        Msg(Kind.RECEIVED, "王伟", "你觉得这个怎么样？我很喜欢。", ""),
+        Msg(Kind.SENT, null, "¡Me encanta! ¿Vamos juntos?", ""),
+        Msg(Kind.RECEIVED, "王伟", "没关系，我已经买好了。", "下午3:25"),
+        Msg(Kind.RECEIVED, "Lucía", "不好意思，我来晚了。\n为什么大家都在超市？", ""),
+        Msg(Kind.SENT, null, "Porque mañana es el cumpleaños de mi amigo 🎂", "", quote = "王伟" to "我今天想去超市。"),
+        Msg(Kind.RECEIVED, "Emma", "See you tomorrow at the restaurant, I booked a table for six.", "下午3:31"),
+        Msg(Kind.RECEIVED, "王伟",
+            "我觉得七点在市中心的那家新餐厅见面比较方便，大家觉得怎么样？如果有人想早一点到，也可以先去旁边的咖啡店坐一会儿。", ""),
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        style = runCatching { ChatApp.valueOf(intent.getStringExtra(EXTRA_STYLE) ?: "") }.getOrDefault(ServiceStatus.simStyle)
+        ServiceStatus.simStyle = style
         build()
     }
 
-    override fun onResume() { super.onResume(); ServiceStatus.simChatVisible = true }
+    override fun onResume() { super.onResume(); ServiceStatus.simStyle = style; ServiceStatus.simChatVisible = true }
     override fun onPause() { ServiceStatus.simChatVisible = false; super.onPause() }
 
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
 
+    private val wechat: Boolean get() = style == ChatApp.WECHAT
+
     private fun build() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(if (dark) 0xFF0B141A.toInt() else 0xFFEFEAE2.toInt())
+            setBackgroundColor(
+                if (wechat) (if (dark) 0xFF111111.toInt() else 0xFFEDEDED.toInt())
+                else if (dark) 0xFF0B141A.toInt() else 0xFFEFEAE2.toInt(),
+            )
             fitsSystemWindows = true
         }
         bar = TextView(this).apply {
-            text = if (group) "Grupo ficticio" else "Contacto ficticio"
-            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            setBackgroundColor(if (dark) 0xFF1F2C34.toInt() else 0xFF1F6F5E.toInt())
+            text = when {
+                wechat && group -> "学习小组（4）"
+                wechat -> "王伟"
+                group -> "Grupo ficticio"
+                else -> "Contacto ficticio"
+            }
+            if (wechat) {
+                gravity = Gravity.CENTER
+                setTextColor(if (dark) 0xFFD5D5D5.toInt() else 0xFF111111.toInt())
+                setBackgroundColor(if (dark) 0xFF1E1E1E.toInt() else 0xFFEDEDED.toInt())
+            } else {
+                setTextColor(Color.WHITE)
+                setBackgroundColor(if (dark) 0xFF1F2C34.toInt() else 0xFF1F6F5E.toInt())
+            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
         }
         root.addView(bar)
@@ -94,6 +133,10 @@ class SimulatedChatActivity : Activity() {
         fun tool(label: String, action: () -> Unit) = Button(this).apply {
             text = label; isAllCaps = false; setOnClickListener { action() }
         }.also { tools.addView(it) }
+        tool(if (wechat) "Estilo WhatsApp" else "Estilo WeChat") {
+            style = if (wechat) ChatApp.WHATSAPP else ChatApp.WECHAT
+            ServiceStatus.simStyle = style; extra.clear(); rebuild()
+        }
         tool(if (group) "Individual" else "Grupo") { group = !group; rebuild() }
         tool(if (dark) "Claro" else "Oscuro") { dark = !dark; rebuild() }
         tool("+ Recibido") { addMessage(Kind.RECEIVED) }
@@ -120,7 +163,8 @@ class SimulatedChatActivity : Activity() {
             setBackgroundColor(if (dark) 0xFF1F2C34.toInt() else Color.WHITE)
             setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
         }
-        root.addView(composer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (wechat) root.addView(wechatInputBar(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        else root.addView(composer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContentView(root)
         populate()
     }
@@ -129,6 +173,14 @@ class SimulatedChatActivity : Activity() {
 
     private fun populate() {
         messagesBox.removeAllViews()
+        if (wechat) {
+            for (m in wechatBase + extra) {
+                if (m.time.isNotEmpty()) messagesBox.addView(centerChip(m.time))
+                messagesBox.addView(wechatRow(m))
+            }
+            scroll.post { scrollToEnd() }
+            return
+        }
         messagesBox.addView(centerChip("HOY"))
         messagesBox.addView(centerChip("Los mensajes están cifrados de extremo a extremo (simulado)"))
         for (m in base + extra) messagesBox.addView(bubble(m))
@@ -137,11 +189,14 @@ class SimulatedChatActivity : Activity() {
 
     private fun addMessage(kind: Kind, scrollDown: Boolean = true) {
         counter++
-        val msg = if (kind == Kind.RECEIVED)
+        val msg = if (wechat) {
+            if (kind == Kind.RECEIVED) Msg(Kind.RECEIVED, "王伟", "第${counter}条测试消息：朋友们，周末去哪儿？", "")
+            else Msg(Kind.SENT, null, "Mensaje enviado de prueba número $counter.", "")
+        } else if (kind == Kind.RECEIVED)
             Msg(Kind.RECEIVED, "Marta", "Mensaje recibido de prueba número $counter, ¿todo bien por ahí?", "11:${(counter % 60).toString().padStart(2, '0')}")
         else Msg(Kind.SENT, null, "Mensaje enviado de prueba número $counter, todo bien por acá.", "11:${(counter % 60).toString().padStart(2, '0')}")
         extra += msg
-        messagesBox.addView(bubble(msg))
+        messagesBox.addView(if (wechat) wechatRow(msg) else bubble(msg))
         if (scrollDown) scrollToEnd()
     }
 
@@ -216,6 +271,100 @@ class SimulatedChatActivity : Activity() {
             addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 gravity = if (sent) Gravity.END else Gravity.START
             })
+        }
+    }
+
+    // ---------------------------------------------------------------- estilo WeChat
+
+    private fun avatar(name: String, color: Int) = ImageView(this).apply {
+        contentDescription = "${name}头像"
+        background = GradientDrawable().apply { cornerRadius = dp(4f).toFloat(); setColor(color) }
+        layoutParams = LinearLayout.LayoutParams(dp(40f), dp(40f))
+    }
+
+    /** Fila de WeChat: avatar a cada lado; en grupos el nombre va encima de la burbuja y la cita debajo. */
+    private fun wechatRow(m: Msg): View {
+        val sent = m.kind == Kind.SENT
+        val fill = when {
+            sent && dark -> 0xFF3EB575.toInt(); sent -> 0xFF95EC69.toInt()
+            dark -> 0xFF2C2C2C.toInt(); else -> Color.WHITE
+        }
+        val textColor = when { sent -> 0xFF111111.toInt(); dark -> 0xFFD5D5D5.toInt(); else -> 0xFF111111.toInt() }
+        val maxW = (resources.displayMetrics.widthPixels * 0.66f).toInt()
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (sent) Gravity.END else Gravity.START
+            setPadding(dp(8f), 0, dp(8f), 0)
+        }
+        if (group && !sent && m.sender != null) {
+            column.addView(TextView(this).apply {
+                text = m.sender; setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(if (dark) 0xFF8A8A8A.toInt() else 0xFF888888.toInt())
+                setPadding(dp(2f), 0, 0, dp(2f))
+            })
+        }
+        column.addView(TextView(this).apply {
+            text = m.text; setTextColor(textColor); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); maxWidth = maxW
+            background = GradientDrawable().apply { cornerRadius = dp(6f).toFloat(); setColor(fill) }
+            setPadding(dp(12f), dp(9f), dp(12f), dp(9f))
+            isClickable = true
+        })
+        m.quote?.let { (author, quoted) ->
+            column.addView(TextView(this).apply {
+                text = "$author：$quoted"; maxLines = 2; maxWidth = maxW
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(if (dark) 0xFF8A8A8A.toInt() else 0xFF777777.toInt())
+                background = GradientDrawable().apply { cornerRadius = dp(4f).toFloat(); setColor(if (dark) 0xFF262626.toInt() else 0xFFE2E2E2.toInt()) }
+                setPadding(dp(8f), dp(5f), dp(8f), dp(5f))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4f) })
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (sent) Gravity.END else Gravity.START
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6f); bottomMargin = dp(6f)
+            }
+        }
+        val colLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        if (sent) {
+            row.addView(column, colLp); row.addView(avatar("我", 0xFF6A8CAF.toInt()))
+        } else {
+            row.addView(avatar(m.sender ?: "联系人", 0xFFE0A86B.toInt())); row.addView(column, colLp)
+        }
+        return row
+    }
+
+    /** Barra inferior de WeChat: voz, campo de texto, emoji y «+». */
+    private fun wechatInputBar(): View {
+        val bg = if (dark) 0xFF1E1E1E.toInt() else 0xFFF7F7F7.toInt()
+        val fg = if (dark) 0xFFD5D5D5.toInt() else 0xFF111111.toInt()
+        fun icon(label: String, desc: String) = Button(this).apply {
+            text = label; contentDescription = desc; isAllCaps = false; setTextColor(fg)
+            setBackgroundColor(0x00000000)
+            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f))
+        }
+        composer.hint = ""
+        composer.setBackgroundColor(if (dark) 0xFF2C2C2C.toInt() else Color.WHITE)
+        composer.setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(bg)
+            setPadding(dp(4f), dp(6f), dp(4f), dp(6f))
+            addView(icon("🎙", "切换到按住说话"))
+            addView(composer, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(icon("☺", "表情"))
+            addView(icon("+", "更多功能按钮"))
+        }
+    }
+
+    companion object {
+        private const val EXTRA_STYLE = "style"
+
+        /** Abre la conversación simulada con el estilo de [app]. */
+        fun open(ctx: Context, app: ChatApp) {
+            ServiceStatus.simStyle = app
+            ctx.startActivity(Intent(ctx, SimulatedChatActivity::class.java).putExtra(EXTRA_STYLE, app.name))
         }
     }
 }

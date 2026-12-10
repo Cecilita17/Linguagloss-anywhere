@@ -67,6 +67,22 @@ object PinyinConverter {
         return out
     }
 
+    /** Pinyin numérico por posición (índice UTF-16) del texto; null en lo que no es chino. Usa las mismas reglas de contexto. */
+    fun numeric(text: String): Array<String?> {
+        val out = arrayOfNulls<String>(text.length)
+        var i = 0
+        while (i < text.length) {
+            if (text[i].code <= 0xFFFF && isHan(text[i].code) && !Character.isSurrogate(text[i])) {
+                var j = i
+                while (j < text.length && !Character.isSurrogate(text[j]) && isHan(text[j].code)) j++
+                val syl = readRun(text.substring(i, j))
+                for (k in syl.indices) out[i + k] = syl[k]
+                i = j
+            } else i++
+        }
+        return out
+    }
+
     /** Texto no chino: palabras con su espacio final; los saltos de línea son tokens propios. */
     private fun splitPlain(s: String, out: MutableList<RubyToken>) {
         var i = 0

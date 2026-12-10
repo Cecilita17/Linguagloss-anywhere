@@ -33,3 +33,13 @@ class StabilityDetector {
         }
     }
 }
+
+/**
+ * Detecta un cambio de conversación sin leer nada más que los textos visibles: si ninguno de
+ * los mensajes anteriores sigue en pantalla y no hubo desplazamiento, es otra conversación
+ * (se cancelan las traducciones y consultas pendientes de la anterior).
+ */
+object ConversationChange {
+    fun changed(previous: Set<String>, current: Set<String>, scrolledRecently: Boolean): Boolean =
+        !scrolledRecently && previous.isNotEmpty() && current.isNotEmpty() && previous.none { it in current }
+}

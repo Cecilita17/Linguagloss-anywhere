@@ -8,10 +8,18 @@ import android.os.SystemClock
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
+import com.linguagloss.anywhere.core.AsyncMemo
 import com.linguagloss.anywhere.core.Box
+import com.linguagloss.anywhere.core.ChatAdapters
+import com.linguagloss.anywhere.core.ChatApp
+import com.linguagloss.anywhere.core.ChatAppAdapter
+import com.linguagloss.anywhere.core.ConversationChange
 import com.linguagloss.anywhere.core.ExtractionResult
 import com.linguagloss.anywhere.core.Lang
-import com.linguagloss.anywhere.core.MessageExtractor
+import com.linguagloss.anywhere.core.PinyinConverter
+import com.linguagloss.anywhere.core.TouchPolicy
+import com.linguagloss.anywhere.core.WordContext
+import com.linguagloss.anywhere.core.WordLookup
 import com.linguagloss.anywhere.core.OverlayTheme
 import com.linguagloss.anywhere.core.Side
 import com.linguagloss.anywhere.core.Translated
@@ -30,7 +38,11 @@ import com.linguagloss.anywhere.overlay.ButtonState
 import com.linguagloss.anywhere.overlay.ControlsOverlay
 import com.linguagloss.anywhere.overlay.MenuState
 import com.linguagloss.anywhere.overlay.OverlayBuilder
+import com.linguagloss.anywhere.overlay.GlossSource
 import com.linguagloss.anywhere.overlay.TranslationOverlay
+import com.linguagloss.anywhere.overlay.UnitSource
+import com.linguagloss.anywhere.overlay.WordHit
+import com.linguagloss.anywhere.overlay.WordPopup
 import com.linguagloss.anywhere.sim.SimulatedChatActivity
 import com.linguagloss.anywhere.translation.MlKitLanguageDetector
 import com.linguagloss.anywhere.translation.MlKitTranslator
@@ -44,9 +56,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Servicio de accesibilidad que dibuja traducciones sobre las burbujas de WhatsApp.
+ * Servicio de accesibilidad que dibuja traducciones sobre las burbujas de WhatsApp y WeChat.
+ * (El nombre de la clase se conserva para que la actualización no desactive el servicio.)
  *
- *  - Solo lee nodos de com.whatsapp (y de la conversación simulada en modo de prueba).
+ *  - Solo lee nodos de com.whatsapp y com.tencent.mm, si están activadas en Ajustes (y de la
+ *    conversación simulada en modo de prueba). Cada app tiene su adaptador de extracción.
+ *  - Modo diccionario: la capa solo acepta toques sobre las palabras visibles (Android 14+).
  *  - Sin escaneo continuo: reacciona a eventos con debounce y throttle.
  *  - No realiza acciones (clics, escritura, gestos) ni modifica WhatsApp.
  *  - No escribe logs ni persiste mensajes.
@@ -65,6 +80,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private lateinit var overlay: TranslationOverlay
     private lateinit var controls: ControlsOverlay
     private lateinit var builder: OverlayBuilder
+    private lateinit var popup: WordPopup
+    private lateinit var unitSource: UnitSource
+    private lateinit var glossMemo: AsyncMemo<GlossKey, String>
+    @Volatile private var wordLookup: WordLookup? = null
+    private var lookupJob: Job? = null
+    private var lexiconJob: Job? = null
     private val flattener = NodeFlattener()
     private val scrollGate = ScrollGate(SCROLL_SETTLE_MS)
     private val detector = StabilityDetector()
@@ -73,7 +94,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var settingsLoaded = false
     private var modelReady: Boolean? = null          // null = comprobando
 
-    private var foreground = false                   // WhatsApp (o chat simulado) al frente
+    private var foreground = false                   // WhatsApp/WeChat (o chat simulado) al frente
+    private var currentApp: ChatApp? = null          // app al frente (null = chat simulado)
+    private var activityClass: String? = null        // actividad actual de la app (solo el nombre de clase)
+    private var lastTexts: Set<String> = emptySet()  // solo en RAM, para detectar cambio de conversación
+    private var lastScrollAt = 0L
+    private var hits: List<WordHit> = emptyList()
     private var inConversation = false
     private var hiddenForScroll = true               // exige posiciones estables antes de mostrar
     private var settleAttempts = 0
@@ -107,9 +133,22 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             maxConcurrent = 2,
             onResult = { scheduleRender() },
         )
-        builder = OverlayBuilder(this)
+        glossMemo = AsyncMemo(
+            scope = CoroutineScope(job + Dispatchers.Default),
+            compute = { k -> wordLookupNow().brief(k.word, k.lang, WordContext(k.sentence, k.pinyin)) },
+            maxConcurrent = 2,
+            onResult = { scheduleRender() },
+        )
+        unitSource = UnitSource({ linguaApp.lexicon.tools }, GlossSource { word, lang, sentence, pinyin ->
+            val key = GlossKey(word, lang, sentence, pinyin)
+            glossMemo.get(key) ?: run { if (!glossMemo.isKnown(key)) glossMemo.request(listOf(key)); null }
+        })
+        builder = OverlayBuilder(this, unitSource)
         overlay = TranslationOverlay(this)
+        overlay.onWordTap = { onWordTapped(it, fromReader = false) }
         controls = ControlsOverlay(this, controlCallbacks)
+        popup = WordPopup(this)
+        popup.onDismiss = { overlay.select(null) }
         ServiceStatus.setConnected(true)
 
         scope.launch {
@@ -147,11 +186,16 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         job.cancel()
         if (this::overlay.isInitialized) overlay.detach()
         if (this::controls.isInitialized) controls.hide()
+        if (this::popup.isInitialized) popup.dismiss()
+        if (this::glossMemo.isInitialized) glossMemo.clear()
+        wordLookup?.clear(); wordLookup = null
+        linguaApp.lexicon.release()
         if (this::coordinator.isInitialized) coordinator.shutdown()   // borra la caché de traducciones
         if (this::engine.isInitialized) engine.close()
         if (this::languageDetector.isInitialized) languageDetector.close()
         SessionCache.cache.clear()
         lastResult = null
+        lastTexts = emptySet()
         hasMore = false
         readerOpen = false
         sampledColors = emptyMap()
@@ -169,10 +213,16 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val langChanged = first || old.target != new.target || old.source != new.source || old.autoDetect != new.autoDetect
         if (langChanged) {
             coordinator.cancelPending()          // lo pendiente del idioma anterior ya no sirve
+            glossMemo.clear()
+            if (this::popup.isInitialized) popup.dismiss()
             modelReady = null
             refreshModelState(new)
+            updateLexicon(new.target == Lang.CHINESE)
         }
-        if (first || old.testMode != new.testMode || old.enabled != new.enabled) scheduleForegroundCheck()
+        if (old.dictionaryMode != new.dictionaryMode && !new.dictionaryMode) popup.dismiss()
+        if (first || old.testMode != new.testMode || old.enabled != new.enabled ||
+            old.whatsappEnabled != new.whatsappEnabled || old.wechatEnabled != new.wechatEnabled
+        ) scheduleForegroundCheck()
         if (!new.enabled) {
             coordinator.cancelPending()
             hideEverything()
@@ -182,6 +232,33 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             updateControls()
             if (!new.showTranslated) overlay.clear() else scheduleSnapshot(0)
         }
+    }
+
+    /**
+     * Carga los diccionarios chinos (en segundo plano) si se necesitan, o los libera.
+     * Se necesitan si se aprende chino o si hay mensajes con caracteres chinos en pantalla.
+     */
+    private fun updateLexicon(needed: Boolean) {
+        val lex = linguaApp.lexicon
+        if (!needed) {
+            if (lex.isLoaded && settings.target != Lang.CHINESE) {
+                lexiconJob?.cancel(); lex.release(); wordLookup = null; glossMemo.clear()
+            }
+            return
+        }
+        if (lex.isLoaded || lexiconJob?.isActive == true) return
+        lexiconJob = scope.launch {
+            val changed = withContext(Dispatchers.IO) { runCatching { lex.ensureChinese() }.getOrDefault(false) }
+            if (changed) { wordLookup = null; glossMemo.clear(); render() }
+        }
+    }
+
+    /** Consulta de palabras con los recursos cargados en este momento. */
+    private fun wordLookupNow(): WordLookup {
+        val res = linguaApp.lexicon.chinese
+        val cur = wordLookup
+        if (cur != null && cur.resources === res) return cur
+        return WordLookup(engine, res).also { wordLookup = it }
     }
 
     private fun refreshModelState(s: UserSettings) {
@@ -207,9 +284,11 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
-                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                    foreground && isTarget(event.packageName?.toString()) && isActivityWindow(event.className?.toString())
-                ) onConversationMayHaveChanged()
+                val pkg = event.packageName?.toString()
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && isActivityWindow(pkg, event.className?.toString())) {
+                    activityClass = event.className?.toString()      // solo el nombre de la pantalla, nunca su contenido
+                    if (foreground && isTarget(pkg)) onConversationMayHaveChanged()
+                }
                 scheduleForegroundCheck()
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
@@ -219,16 +298,23 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isTarget(pkg: String?): Boolean = when {
-        pkg == null -> false
-        pkg == WHATSAPP -> true
+    private fun isTarget(pkg: String?): Boolean {
+        if (pkg == null) return false
+        ChatApp.fromPackage(pkg)?.let { return settings.isAppEnabled(it) }
         // Modo de prueba: solo la pantalla de conversación simulada (mensajes ficticios).
-        settings.testMode && pkg == packageName -> ServiceStatus.simChatVisible
-        else -> false
+        return settings.testMode && pkg == packageName && ServiceStatus.simChatVisible
     }
 
-    private fun isActivityWindow(className: String?): Boolean =
-        className != null && (className.startsWith("$WHATSAPP.") || className == SimulatedChatActivity::class.java.name)
+    private fun isActivityWindow(pkg: String?, className: String?): Boolean {
+        if (className == null) return false
+        if (className == SimulatedChatActivity::class.java.name) return true
+        val app = ChatApp.fromPackage(pkg) ?: return false
+        return className.startsWith("${app.packageName}.") || className.startsWith("com.tencent.") && app == ChatApp.WECHAT
+    }
+
+    /** Adaptador para el paquete activo (la conversación simulada imita el estilo elegido). */
+    private fun adapterFor(pkg: String?): ChatAppAdapter? =
+        if (pkg == packageName) ChatAdapters.forApp(ServiceStatus.simStyle) else ChatAdapters.forPackage(pkg)
 
     /** Cambios de eventos: más ligeros mientras WhatsApp no está en primer plano. */
     private fun setFullEvents(full: Boolean) {
@@ -251,7 +337,14 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     }
 
     private fun evaluateForeground() {
-        val target = isTarget(foregroundPackage()) && settings.enabled
+        val pkg = foregroundPackage()
+        val target = isTarget(pkg) && settings.enabled
+        val app = if (target) ChatApp.fromPackage(pkg) else null
+        if (target && foreground && app != currentApp) {
+            // Cambio directo de WhatsApp a WeChat (o al revés): limpiar y empezar de cero.
+            hideEverything(); foreground = false
+        }
+        currentApp = app
         if (target == foreground) return
         foreground = target
         if (target) {
@@ -260,7 +353,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             scheduleSnapshot(INITIAL_DELAY_MS)
         } else {
             setFullEvents(false)
-            hideEverything()                      // salir de WhatsApp: quitar todo de inmediato
+            hideEverything()                      // salir de la app: quitar todo de inmediato
+            activityClass = null
         }
     }
 
@@ -294,8 +388,13 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
     private fun resetConversationState() {
         coordinator.cancelPending()
+        glossMemo.cancelPending()
+        lookupJob?.cancel()
+        popup.dismiss()
         renderJob?.cancel(); renderDebounce?.cancel(); snapshotJob?.cancel()
         lastResult = null
+        lastTexts = emptySet()
+        hits = emptyList()
         hasMore = false
         detector.reset()
         hiddenForScroll = true
@@ -311,13 +410,17 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     }
 
     private fun onScrolled() {
-        scrollGate.onScroll(SystemClock.uptimeMillis())
+        lastScrollAt = SystemClock.uptimeMillis()
+        scrollGate.onScroll(lastScrollAt)
         if (!hiddenForScroll) {
-            // Con desplazamiento las posiciones dejan de ser válidas: se oculta al instante.
+            // Con desplazamiento las posiciones dejan de ser válidas: se oculta al instante
+            // (y la región táctil del modo diccionario se vacía: el scroll nunca se bloquea).
             hiddenForScroll = true
             lastResult = null
+            hits = emptyList()
             epoch++
             renderJob?.cancel()
+            popup.dismiss()
             overlay.clear()
             detector.reset()
             settleAttempts = 0
@@ -345,25 +448,44 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val density = resources.displayMetrics.density
         val sNow = settings
 
+        val nonChat = activityClass
         val result: ExtractionResult? = withContext(worker) {
             val root = rootInActiveWindow ?: return@withContext null
             try {
                 val pkg = root.packageName?.toString()
-                val allowed = pkg == WHATSAPP || (sNow.testMode && pkg == packageName && ServiceStatus.simChatVisible)
+                val allowed = ChatApp.fromPackage(pkg)?.let { sNow.isAppEnabled(it) }
+                    ?: (sNow.testMode && pkg == packageName && ServiceStatus.simChatVisible)
                 if (!allowed) return@withContext null
-                MessageExtractor(screen, density).extract(flattener.flatten(root))
+                val adapter = adapterFor(pkg) ?: return@withContext null
+                // Pantallas que nunca son chats (Momentos de WeChat, perfil…): no se analizan.
+                if (pkg != packageName && adapter.isNonChatScreen(nonChat)) {
+                    return@withContext ExtractionResult.NONE.copy(stats = ExtractionResult.NONE.stats.copy(app = adapter.app.displayName))
+                }
+                val r = adapter.extract(flattener.flatten(root), screen, density)
+                if (pkg == packageName) r.copy(stats = r.stats.copy(app = adapter.app.displayName + " (simulado)")) else r
             } finally {
                 recycleCompat(root)
             }
         }
 
         if (!foreground) return
-        if (result == null) { overlay.clear(); lastResult = null; return }
+        if (result == null) { overlay.clear(); lastResult = null; hits = emptyList(); return }
         ServiceStatus.setDiagnostics(result.stats)
+
+        // Otra conversación (sin desplazamiento y sin mensajes en común): cancelar lo pendiente.
+        val texts = result.messages.mapTo(HashSet()) { it.text }
+        val scrolledRecently = SystemClock.uptimeMillis() - lastScrollAt < 1500
+        if (ConversationChange.changed(lastTexts, texts, scrolledRecently)) {
+            coordinator.cancelPending(); glossMemo.cancelPending(); lookupJob?.cancel(); popup.dismiss()
+        }
+        if (texts.isNotEmpty()) lastTexts = texts
+        if (settings.target != Lang.CHINESE && result.messages.any { PinyinConverter.containsHan(it.text) }) updateLexicon(true)
 
         if (!result.isConversation) {
             inConversation = false
             lastResult = null
+            hits = emptyList()
+            popup.dismiss()
             overlay.clear()
             controls.hide()
             return
@@ -417,9 +539,9 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val r = lastResult
         val s = settings
         if (r == null || !foreground || !s.enabled || !r.isConversation || modelReady == false || hiddenForScroll) {
-            overlay.clear(); return
+            hits = emptyList(); overlay.clear(); return
         }
-        if (!s.showTranslated && !readerOpen) { overlay.clear(); return }
+        if (!s.showTranslated && !readerOpen) { hits = emptyList(); overlay.clear(); return }
 
         val theme = BubbleTheme(sampledColors, isDark())
         val spec = s.sourceSpec
@@ -433,9 +555,46 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             if (built != null) {
                 hasMore = built.hasMore
                 overlay.show(built.items, r.region)
-            } else overlay.clear()
-            if (entries != null && readerOpen) controls.showReader(entries, theme, s.fontScale)
+                hits = built.hits
+            } else { overlay.clear(); hits = emptyList() }
+            applyTouchRegions()
+            if (entries != null && readerOpen) controls.showReader(entries, theme, s.fontScale, unitSource)
             updateControls()
+        }
+    }
+
+    /**
+     * Modo diccionario: la capa recibe toques SOLO sobre las palabras visibles, recortadas a la
+     * lista de mensajes. Fuera de ellas (scroll, campo de escritura, llamadas, navegación) los
+     * toques siguen llegando a la app. Mientras se desplaza o sin palabras: ninguna región.
+     */
+    private fun applyTouchRegions() {
+        val s = settings
+        val dictionary = s.dictionaryMode && TranslationOverlay.supportsTouchRegions && !controls.isReaderOpen
+        val regions = TouchPolicy.regions(
+            dictionaryMode = dictionary,
+            overlayVisible = foreground && s.showTranslated && !hiddenForScroll,
+            scrolling = !scrollGate.isStable(SystemClock.uptimeMillis()),
+            words = hits.map { it.box },
+            conversation = lastResult?.region,
+            padPx = (2 * resources.displayMetrics.density).toInt(),
+        )
+        overlay.setTouchRegions(regions)
+    }
+
+    /** Toque en una palabra (capa o lector): resaltar, mostrar el panel y consultar el diccionario. */
+    private fun onWordTapped(hit: WordHit, fromReader: Boolean) {
+        val dark = isDark()
+        if (!fromReader) overlay.select(hit.group)
+        val reading = hit.pinyinNumeric
+        val pinyinMarked = reading?.let { com.linguagloss.anywhere.core.WordPinyin.join(it.split(' ')) }
+        popup.showLoading(hit.word, pinyinMarked, hit.box, dark)
+        lookupJob?.cancel()
+        lookupJob = scope.launch {
+            val info = withContext(Dispatchers.Default) {
+                runCatching { wordLookupNow().lookup(hit.word, hit.lang, WordContext(hit.sentence, reading, hit.spanishSentence)) }.getOrNull()
+            } ?: return@launch
+            if (popup.isShown && popup.word == hit.word) popup.showInfo(info, hit.box, dark)
         }
     }
 
@@ -456,7 +615,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             s.showTranslated -> ButtonState.ON
             else -> ButtonState.OFF
         }
-        controls.show(label = s.target.buttonCode, state = state, hasMore = hasMore, x = s.buttonX, y = s.buttonY)
+        // Sin regiones táctiles (Android < 14) el modo diccionario funciona dentro del lector ampliado: el botón «≡» queda visible.
+        val readerFallback = s.dictionaryMode && !TranslationOverlay.supportsTouchRegions
+        controls.show(
+            label = s.target.buttonCode, state = state, hasMore = hasMore || readerFallback,
+            x = s.buttonX, y = s.buttonY, dictionary = s.dictionaryMode,
+        )
     }
 
     private val controlCallbacks = object : ControlsOverlay.Callbacks {
@@ -473,13 +637,22 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             render()
             scheduleSnapshot(0)
         }
-        override fun onReaderClosed() { readerOpen = false; render() }
+        override fun onReaderClosed() { readerOpen = false; popup.dismiss(); render() }
+        override fun onToggleDictionary() {
+            val on = !settings.dictionaryMode
+            update { it.copy(dictionaryMode = on, showTranslated = if (on) true else it.showTranslated) }
+            // Sin regiones táctiles (Android < 14) se usa el lector ampliado para tocar palabras.
+            if (on && !TranslationOverlay.supportsTouchRegions) onReaderOpened()
+        }
+        override fun onReaderWordTap(hit: WordHit) = onWordTapped(hit, fromReader = true)
         override fun menuState() = MenuState(
             target = settings.target,
             translating = settings.showTranslated,
             pronunciationAvailable = settings.target.hasPronunciation,
             pronunciationOn = settings.showPronunciation,
             spanishOn = settings.showSpanish,
+            dictionaryMode = settings.dictionaryMode,
+            appName = currentApp?.displayName ?: ServiceStatus.simStyle.displayName,
         )
         override fun isDark(): Boolean = this@WhatsAppAccessibilityService.isDark()
 
@@ -495,7 +668,11 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         readerOpen = false
         epoch++
         hiddenForScroll = true
-        snapshotJob?.cancel(); renderJob?.cancel(); renderDebounce?.cancel()
+        hits = emptyList()
+        lastTexts = emptySet()
+        snapshotJob?.cancel(); renderJob?.cancel(); renderDebounce?.cancel(); lookupJob?.cancel()
+        if (this::glossMemo.isInitialized) glossMemo.cancelPending()
+        if (this::popup.isInitialized) popup.dismiss()
         if (this::overlay.isInitialized) overlay.detach()
         if (this::controls.isInitialized) controls.hide()
     }
@@ -514,7 +691,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     }
 
     private companion object {
-        const val WHATSAPP = "com.whatsapp"
         const val IDLE_EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
         const val FULL_EVENTS = IDLE_EVENTS or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
             AccessibilityEvent.TYPE_VIEW_SCROLLED
@@ -530,3 +706,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         const val SAMPLE_PREDELAY_MS = 70L
     }
 }
+
+/** Clave de la glosa breve de una palabra en su frase (solo en RAM). */
+data class GlossKey(val word: String, val lang: Lang, val sentence: String, val pinyin: String?)

@@ -54,7 +54,15 @@ data class UserSettings(
     val autoDetect: Boolean = true,
     /** Pinyin sobre los caracteres (solo cuando el idioma de aprendizaje es chino). */
     val showPronunciation: Boolean = true,
+    /** Traducción completa de la oración al español (modo bilingüe). */
     val showSpanish: Boolean = false,
+    /** Traducción breve de cada palabra debajo de ella (formato interlineal por palabras). */
+    val showWordGloss: Boolean = false,
+    /** Modo diccionario: las palabras traducidas se pueden tocar para ver su significado. */
+    val dictionaryMode: Boolean = false,
+    /** Aplicaciones compatibles activadas. */
+    val whatsappEnabled: Boolean = true,
+    val wechatEnabled: Boolean = true,
     val fontScale: Float = 1.0f,
     val overlayTheme: OverlayTheme = OverlayTheme.AUTO,
     val testMode: Boolean = false,
@@ -75,6 +83,16 @@ data class UserSettings(
                 else -> InterlinearMode.TARGET_ONLY
             }
         }
+
+    fun isAppEnabled(app: ChatApp): Boolean = when (app) {
+        ChatApp.WHATSAPP -> whatsappEnabled
+        ChatApp.WECHAT -> wechatEnabled
+    }
+
+    fun withApp(app: ChatApp, on: Boolean): UserSettings = when (app) {
+        ChatApp.WHATSAPP -> copy(whatsappEnabled = on)
+        ChatApp.WECHAT -> copy(wechatEnabled = on)
+    }
 
     fun withInterlinear(mode: InterlinearMode): UserSettings = copy(
         showPronunciation = mode == InterlinearMode.TARGET_PRONUNCIATION || mode == InterlinearMode.FULL,

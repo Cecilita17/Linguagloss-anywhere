@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Solo se leen nodos de WhatsApp (com.whatsapp). No se declara packageNames porque
-  hay que enterarse de cuándo el usuario SALE de WhatsApp para retirar las
-  traducciones; mientras WhatsApp no está en primer plano el servicio solo escucha
+  Solo se leen nodos de WhatsApp (com.whatsapp) y WeChat (com.tencent.mm). No se declara
+  packageNames porque hay que enterarse de cuándo el usuario SALE de la app para retirar las
+  traducciones; mientras ninguna de las dos está en primer plano el servicio solo escucha
   cambios de ventana (el nombre del paquete, nunca el contenido de otras apps).
-  Los eventos de contenido y scroll se activan dinámicamente solo con WhatsApp abierto.
+  Los eventos de contenido y scroll se activan dinámicamente solo con WhatsApp o WeChat abierto.
 
   canTakeScreenshot: se usa ÚNICAMENTE para leer el color de fondo de las burbujas (unos pocos
   píxeles de las esquinas de cada mensaje) y que la traducción se integre sin parches de color.

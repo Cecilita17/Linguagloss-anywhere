@@ -101,10 +101,10 @@ fun OnboardingScreen(s: UserSettings, vm: MainViewModel) {
                 }
                 2 -> {
                     Text("Sobre el permiso de accesibilidad", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("Para dibujar traducciones sobre WhatsApp, Android exige activar un servicio de accesibilidad. Esto es lo que hace y lo que no:")
+                    Text("Para dibujar traducciones sobre WhatsApp y WeChat, Android exige activar un servicio de accesibilidad. Esto es lo que hace y lo que no:")
                     Text(
-                        "✓ Lee solo el texto visible de los mensajes de WhatsApp mientras tenés una conversación abierta.\n" +
-                        "✓ Dibuja la traducción encima, sin cambiar nada en WhatsApp.\n" +
+                        "✓ Lee solo el texto visible de los mensajes de WhatsApp o WeChat mientras tenés una conversación abierta.\n" +
+                        "✓ Dibuja la traducción encima, sin cambiar nada en la app.\n" +
                         "✓ Todo se procesa en tu teléfono; nada se envía a Internet.\n\n" +
                         "✗ No guarda tus conversaciones ni los nombres o números.\n" +
                         "✗ No lee tu campo de escritura, contraseñas ni notificaciones.\n" +
@@ -147,8 +147,8 @@ fun OnboardingScreen(s: UserSettings, vm: MainViewModel) {
                 }
                 else -> {
                     Text("¡Todo listo!", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("Abrí una conversación de WhatsApp: aparecerán las traducciones y un botón flotante con el código del idioma " +
-                        "(tocá para alternar traducido/original, mantené pulsado para el menú rápido —idioma, pinyin, español, lector ampliado—, arrastrá para moverlo).")
+                    Text("Abrí una conversación de WhatsApp o WeChat: aparecerán las traducciones y un botón flotante con el código del idioma " +
+                        "(tocá para alternar traducido/original, mantené pulsado para el menú rápido —idioma, pinyin, español, modo diccionario, lector ampliado—, arrastrá para moverlo).")
                     Button(onClick = { openWhatsApp(ctx) }) { Text("Abrir WhatsApp") }
                 }
             }

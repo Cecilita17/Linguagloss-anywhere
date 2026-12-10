@@ -27,6 +27,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -172,7 +173,7 @@ fun InterlinearPicker(s: UserSettings, onSelect: (com.linguagloss.anywhere.core.
             }
         }
         Text(
-            if (pron) "En chino, el pinyin va arriba de cada carácter y el español debajo."
+            if (pron) "En chino, el pinyin va arriba de cada palabra y el español debajo."
             else "La pronunciación (pinyin) solo está disponible para chino.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -209,8 +210,23 @@ fun openAppInfo(ctx: Context) {
     )
 }
 
-fun openWhatsApp(ctx: Context) {
-    val intent = ctx.packageManager.getLaunchIntentForPackage("com.whatsapp")
-    if (intent == null) Toast.makeText(ctx, "WhatsApp no está instalado", Toast.LENGTH_SHORT).show()
+fun openWhatsApp(ctx: Context) = openChatApp(ctx, com.linguagloss.anywhere.core.ChatApp.WHATSAPP)
+
+fun openChatApp(ctx: Context, app: com.linguagloss.anywhere.core.ChatApp) {
+    val intent = ctx.packageManager.getLaunchIntentForPackage(app.packageName)
+    if (intent == null) Toast.makeText(ctx, "${app.displayName} no está instalado", Toast.LENGTH_SHORT).show()
     else ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/** Fila con título, explicación e interruptor. */
+@Composable
+fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onChange)
+    }
 }

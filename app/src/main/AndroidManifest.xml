@@ -7,6 +7,7 @@
     <!-- Para poder abrir WhatsApp desde la app (visibilidad de paquetes, Android 11+). -->
     <queries>
         <package android:name="com.whatsapp" />
+        <package android:name="com.tencent.mm" />
     </queries>
 
     <application

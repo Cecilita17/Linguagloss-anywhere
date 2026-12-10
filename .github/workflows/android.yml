@@ -25,6 +25,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Diccionario CC-CEDICT (CC BY-SA 4.0) para la APK
+        run: python3 tools/build_cedict.py
+
+
       - name: Tests de la lógica pura (core) y de :app
         run: ./gradlew :core:test :app:testDebugUnitTest --stacktrace
 

@@ -2,8 +2,13 @@ package com.linguagloss.anywhere.core
 
 enum class LayerKind { TARGET, TARGET_RUBY, SPANISH }
 
-/** Capa de contenido apilada dentro de la burbuja: de arriba abajo, [TARGET_RUBY]/[TARGET] y luego [SPANISH]. */
-data class Layer(val kind: LayerKind, val text: String)
+/**
+ * Capa de contenido apilada dentro de la burbuja: de arriba abajo, [TARGET_RUBY]/[TARGET] y luego [SPANISH].
+ * [TARGET_RUBY] = con fila de pinyin por palabra; [wordGloss] = con fila de traducción por palabra.
+ */
+data class Layer(val kind: LayerKind, val text: String, val lang: Lang? = null, val wordGloss: Boolean = false) {
+    val annotated: Boolean get() = kind == LayerKind.TARGET_RUBY || wordGloss
+}
 
 /** Mide capas (en la app con StaticLayout / RubyLayouter; en tests con un medidor simulado). */
 interface LayerMeasurer {
@@ -42,6 +47,8 @@ class LayeredPlanner(private val measurer: LayerMeasurer, private val density: F
         baseSizePx: Float,
         minRatio: Float = 0.75f,
         minAbsoluteSizePx: Float = 11f * density,
+        /** Mensaje ya escrito en el idioma de aprendizaje: la traducción al español es lo último que se quita. */
+        preferSpanish: Boolean = false,
     ): LayeredPlan? {
         val bounds = message.bounds
         if (bounds.isEmpty || wanted.isEmpty()) return null
@@ -51,9 +58,7 @@ class LayeredPlanner(private val measurer: LayerMeasurer, private val density: F
         val clip = message.avoid.filter { it.intersects(bounds) }
         val minSize = maxOf(baseSizePx * minRatio, minAbsoluteSizePx).coerceAtMost(baseSizePx)
 
-        val noSpanish = wanted.filter { it.kind != LayerKind.SPANISH }
-        val plainTarget = noSpanish.map { if (it.kind == LayerKind.TARGET_RUBY) it.copy(kind = LayerKind.TARGET) else it }
-        val variants = listOf(wanted, noSpanish, plainTarget).distinct().filter { it.isNotEmpty() }
+        val variants = variants(wanted, preferSpanish)
 
         for (variant in variants) {
             var s = baseSizePx
@@ -70,6 +75,19 @@ class LayeredPlanner(private val measurer: LayerMeasurer, private val density: F
         val lines = textBox.height / maxOf(1, measurer.lineHeight(last.first(), minSize))
         if (lines < 1) return null
         return LayeredPlan(bounds, textBox, last, minSize, gap, lines, true, last != wanted, clip)
+    }
+
+    /** Orden de degradación: normal = quitar español → glosas → pinyin; mensajes en el idioma de aprendizaje = glosas → pinyin → español. */
+    fun variants(wanted: List<Layer>, preferSpanish: Boolean = false): List<List<Layer>> {
+        val dropSpanish = { l: List<Layer> -> l.filter { it.kind != LayerKind.SPANISH } }
+        val dropGloss = { l: List<Layer> -> l.map { if (it.wordGloss) it.copy(wordGloss = false) else it } }
+        val dropPinyin = { l: List<Layer> -> l.map { if (it.kind == LayerKind.TARGET_RUBY) it.copy(kind = LayerKind.TARGET) else it } }
+        val steps = if (preferSpanish) listOf(dropGloss, dropPinyin, dropSpanish) else listOf(dropSpanish, dropGloss, dropPinyin)
+        val out = ArrayList<List<Layer>>()
+        var cur = wanted
+        out += cur
+        for (s in steps) { cur = s(cur); out += cur }
+        return out.distinct().filter { it.isNotEmpty() }
     }
 
     private fun stackHeight(layers: List<Layer>, size: Float, width: Int, gap: Int): Int =

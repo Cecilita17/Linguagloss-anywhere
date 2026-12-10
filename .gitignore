@@ -8,3 +8,4 @@ captures/
 .cxx/
 *.apk
 *.aab
+core/src/main/resources/zh/cedict.tsv.gz

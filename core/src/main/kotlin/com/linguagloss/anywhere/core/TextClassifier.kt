@@ -10,6 +10,12 @@ object TextClassifier {
         """^\s*\d{1,2}[:.]\d{2}(:\d{2})?(\s?([ap]\.?\s?m\.?))?\s*$""",
         RegexOption.IGNORE_CASE,
     )
+    /** Horas y fechas de WeChat: «昨天 10:30», «下午3:20», «星期一 09:12», «2024年5月1日 下午3:20», «Yesterday 10:30». */
+    private val CJK_TIME = Regex(
+        """^\s*(\d{4}年)?(\d{1,2}月\d{1,2}日)?\s*((昨天|前天|今天|明天|星期[一二三四五六日天]|周[一二三四五六日天]|yesterday|today|mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s*)?(上午|下午|中午|晚上|凌晨|早上|傍晚)?\s*\d{1,2}[:：]\d{2}(\s?[ap]\.?\s?m\.?)?\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val CJK_DATE = Regex("""^\s*(\d{4}年)?\d{1,2}月\d{1,2}日\s*(星期[一二三四五六日天])?\s*$""")
     private val URL_SCHEME = Regex("""^(https?://|www\.)\S+$""", RegexOption.IGNORE_CASE)
     private val DOMAIN_LIKE = Regex("""^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?(/\S*)?$""", RegexOption.IGNORE_CASE)
     private val NUMERIC_DATE = Regex("""^\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}$""")
@@ -31,9 +37,12 @@ object TextClassifier {
         "mensajes no leídos", "mensaje no leído", "unread messages", "unread message",
         "escribiendo...", "escribiendo…", "typing...", "typing…", "en línea", "online",
         "grabando audio...", "grabando audio…",
+        // WeChat
+        "以下为新消息", "以下是新消息", "对方正在输入...", "对方正在输入…", "已读", "未读", "发送失败", "重新发送",
+        "you recalled a message", "你撤回了一条消息", "new messages below", "translate", "翻译",
     )
 
-    fun isTimeLike(s: String): Boolean = TIME.matches(s)
+    fun isTimeLike(s: String): Boolean = TIME.matches(s) || CJK_TIME.matches(s) || CJK_DATE.matches(s)
 
     fun isUrlOnly(s: String): Boolean {
         val t = s.trim()
@@ -57,7 +66,9 @@ object TextClassifier {
      */
     fun isTranslatable(s: String): Boolean {
         val t = s.trim()
-        if (t.length < 2 || !hasLetters(t)) return false
+        // Un solo carácter chino (好, 嗯, 哦) es un mensaje válido; una sola letra latina no.
+        val singleHan = t.length == 1 && PinyinConverter.isHan(t.codePointAt(0))
+        if ((t.length < 2 && !singleHan) || !hasLetters(t)) return false
         return !isTimeLike(t) && !isUrlOnly(t) && !isDateSeparator(t) && !isUiLabel(t)
     }
 

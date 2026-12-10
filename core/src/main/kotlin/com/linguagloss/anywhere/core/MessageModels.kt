@@ -46,4 +46,8 @@ data class ExtractionStats(
     val received: Int = 0,
     val listFound: Boolean = false,
     val editableFound: Boolean = false,
+    /** WeChat: avatares detectados (deciden el lado enviado/recibido). */
+    val avatars: Int = 0,
+    /** Aplicación analizada (WhatsApp, WeChat o la conversación simulada). */
+    val app: String = "",
 )

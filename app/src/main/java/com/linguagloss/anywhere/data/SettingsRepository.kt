@@ -33,6 +33,10 @@ class SettingsRepository(private val context: Context) {
         val autoDetect = booleanPreferencesKey("auto_detect")
         val showPronunciation = booleanPreferencesKey("show_pronunciation")
         val showSpanish = booleanPreferencesKey("show_spanish")
+        val showWordGloss = booleanPreferencesKey("show_word_gloss")
+        val dictionaryMode = booleanPreferencesKey("dictionary_mode")
+        val whatsappEnabled = booleanPreferencesKey("app_whatsapp")
+        val wechatEnabled = booleanPreferencesKey("app_wechat")
         val fontScale = floatPreferencesKey("font_scale")
         val theme = stringPreferencesKey("overlay_theme")
         val testMode = booleanPreferencesKey("test_mode")
@@ -55,6 +59,10 @@ class SettingsRepository(private val context: Context) {
             prefs[K.autoDetect] = n.autoDetect
             prefs[K.showPronunciation] = n.showPronunciation
             prefs[K.showSpanish] = n.showSpanish
+            prefs[K.showWordGloss] = n.showWordGloss
+            prefs[K.dictionaryMode] = n.dictionaryMode
+            prefs[K.whatsappEnabled] = n.whatsappEnabled
+            prefs[K.wechatEnabled] = n.wechatEnabled
             prefs[K.fontScale] = n.fontScale
             prefs[K.theme] = n.overlayTheme.name
             prefs[K.testMode] = n.testMode
@@ -74,6 +82,10 @@ class SettingsRepository(private val context: Context) {
             autoDetect = this[K.autoDetect] ?: d.autoDetect,
             showPronunciation = this[K.showPronunciation] ?: d.showPronunciation,
             showSpanish = LegacySettings.showSpanish(this[K.showSpanish], this[K.legacyMode]),
+            showWordGloss = this[K.showWordGloss] ?: d.showWordGloss,
+            dictionaryMode = this[K.dictionaryMode] ?: d.dictionaryMode,
+            whatsappEnabled = this[K.whatsappEnabled] ?: d.whatsappEnabled,
+            wechatEnabled = this[K.wechatEnabled] ?: d.wechatEnabled,
             fontScale = (this[K.fontScale] ?: d.fontScale)
                 .coerceIn(UserSettings.MIN_FONT_SCALE, UserSettings.MAX_FONT_SCALE),
             overlayTheme = runCatching { OverlayTheme.valueOf(this[K.theme] ?: "") }.getOrDefault(d.overlayTheme),

@@ -38,13 +38,13 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
         Text("Privacidad", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
         SectionCard("Qué hace el permiso de accesibilidad") {
-            Text("Android permite a este servicio ver lo que hay en pantalla. LinguaGloss lo usa únicamente cuando WhatsApp " +
-                "está abierto en una conversación, para leer los textos visibles de los mensajes y dibujar su traducción encima.")
+            Text("Android permite a este servicio ver lo que hay en pantalla. LinguaGloss lo usa únicamente cuando WhatsApp o WeChat " +
+                "(las que actives en Ajustes) está abierto en una conversación, para leer los textos visibles de los mensajes y dibujar su traducción encima.")
         }
         SectionCard("Lo que NO hace") {
             Text(
                 "• No envía mensajes, no escribe, no toca ni hace clics por ti.\n" +
-                "• No modifica WhatsApp ni sus archivos: solo dibuja encima.\n" +
+                "• No modifica WhatsApp ni WeChat ni sus archivos: solo dibuja encima.\n" +
                 "• No lee tu campo de escritura, contraseñas, notificaciones ni otras apps.\n" +
                 "• No guarda nombres, números de teléfono ni historial de conversaciones.\n" +
                 "• No escribe los mensajes en ningún registro (log).\n" +
@@ -59,7 +59,19 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
         SectionCard("Captura de pantalla puntual (solo colores)") {
             Text("Para que la traducción tenga el mismo color que cada burbuja, el servicio toma una captura momentánea con " +
                 "las traducciones ocultas y lee unos pocos píxeles junto a cada mensaje. La captura se descarta al instante: " +
-                "no se guarda, no se muestra y no sale del teléfono. Si tu Android no lo permite, se usan colores estándar de WhatsApp.")
+                "no se guarda, no se muestra y no sale del teléfono. Si tu Android no lo permite, se usan colores estándar de la app.")
+        }
+        SectionCard("Modo diccionario") {
+            Text("Al tocar una palabra, su significado se busca en diccionarios guardados dentro de la app y, si no está, " +
+                "con el traductor local de ML Kit. Las consultas y su caché están solo en memoria RAM. En modo diccionario la capa " +
+                "solo recibe toques sobre las palabras traducidas; no hace clics ni gestos en WhatsApp o WeChat.")
+        }
+        SectionCard("Diccionarios y licencias") {
+            Text("• CC-CEDICT (MDBG), licencia Creative Commons Atribución-CompartirIgual 4.0: definiciones chino-inglés, " +
+                "traducidas al español en el teléfono.\n" +
+                "• Diccionario de frecuencias de jieba (licencia MIT): segmentación de palabras en chino.\n" +
+                "• pinyin4j (licencia BSD): lecturas de caracteres.\n" +
+                "• Glosario chino-español básico escrito para LinguaGloss.")
         }
         SectionCard("Controles") {
             Button(onClick = { openAccessibilitySettings(ctx) }, modifier = Modifier.fillMaxWidth()) {

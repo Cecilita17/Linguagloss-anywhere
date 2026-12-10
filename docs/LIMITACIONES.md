@@ -1,5 +1,38 @@
 # Limitaciones conocidas
 
+## Qué se probó y qué no (v0.3.0)
+- **Probado automáticamente (CI, simulado):** tests de lógica de la extracción de WeChat sobre árboles de accesibilidad **construidos a mano**
+  (avatares, nombres, citas, horas, modo voz, Momentos), compatibilidad de WhatsApp a través de su adaptador, segmentación con el diccionario
+  real (我今天想去超市, 朋友, 觉得, 喜欢, 已经, 怎么样, 为什么, 没关系, 不好意思), selección de cualquier carácter de una palabra, pinyin por
+  palabra en contexto, consulta del diccionario (con un extracto de CC-CEDICT en local y el CC-CEDICT completo en CI), mensajes de varias
+  líneas, regiones táctiles durante el desplazamiento, colores claro/oscuro de los paneles y tiempos de segmentación sin conexión.
+- **Probado con la conversación simulada:** solo compilación en CI; la conversación simulada (estilo WhatsApp y estilo WeChat) está lista para
+  que la pruebes en el teléfono. **Yo no ejecuté la app en un dispositivo ni en un emulador.**
+- **NO probado en WhatsApp real ni en WeChat real:** nada de la v0.3. La estructura de WeChat se dedujo de su interfaz pública, no de un volcado
+  real de su árbol de accesibilidad; si WeChat no expone el texto de las burbujas, sus mensajes quedarán sin traducir (*Último análisis* lo mostrará).
+
+## WeChat (sin verificar en dispositivo)
+- WeChat ofusca sus identificadores y cambia su interfaz: la detección se basa en la barra inferior (campo de texto o «按住 说话»), la lista
+  desplazable y los **avatares**. Si los avatares no son accesibles, el lado se deduce por márgenes (menos fiable).
+- Algunas versiones de WeChat dibujan los mensajes en vistas propias sin texto accesible: en ese caso no hay nada que traducir.
+- Nombres de grupo, citas («引用») y horas se descartan por posición: es heurístico; fallar significa dejar el original.
+- Mensajes de voz, imágenes, stickers, transferencias, mini programas y artículos compartidos no se traducen.
+
+## Segmentación y diccionario
+- La segmentación (jieba) es estadística: puede equivocarse con nombres propios, jerga de internet y palabras muy nuevas.
+- CC-CEDICT está en inglés: sus definiciones se traducen al español con ML Kit en el teléfono (necesita el modelo de español). La traducción de
+  definiciones sueltas puede ser literal o imprecisa. Si falta el modelo, el panel lo avisa y muestra la definición original marcada como inglés.
+- El significado «según el contexto» se elige por la lectura de la palabra en la frase y por coincidencia con la traducción de la frase: es heurístico.
+- La glosa por palabra (fila inferior) aparece unos instantes después que la traducción, a medida que se calcula; ocupa espacio y se quita primero si no cabe.
+- La carga de los diccionarios chinos (~2 s en un teléfono medio, estimado) ocurre en segundo plano la primera vez que hace falta.
+
+## Modo diccionario
+- Usa regiones táctiles de ventana (Android 14+). Un toque que **empieza sobre una palabra traducida** lo recibe LinguaGloss, así que un
+  desplazamiento que empiece justo sobre una palabra no mueve la conversación: empezalo fuera de las palabras o volvé al modo normal.
+  Mientras la conversación se desplaza no hay regiones táctiles.
+- No se usan clics automáticos, gestos simulados ni otras formas de eludir restricciones del sistema.
+- En Android 13 o anterior el modo diccionario funciona dentro del lector ampliado `≡`.
+
 ## Qué se probó y qué no (v0.2.0)
 - **Probado automáticamente (CI):** toda la lógica de `core` (≈100 tests) y la compilación de la app.
 - **Probado a mano por el usuario (v0.1):** el servicio funciona y superpone traducciones en WhatsApp real (Motorola Edge 50, Android 16).

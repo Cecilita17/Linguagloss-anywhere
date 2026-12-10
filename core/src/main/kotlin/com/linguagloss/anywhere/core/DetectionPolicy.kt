@@ -22,6 +22,10 @@ sealed interface DetectionOutcome {
 object DetectionPolicy {
     fun resolve(guesses: List<LangGuess>, text: String, fallback: Lang): DetectionOutcome {
         val letters = text.count { Character.isLetter(it) }
+        // Escritura china (sin kana ni hangul) en la mayoría de las letras: es chino aunque sea corto (好, 你好).
+        val han = text.count { PinyinConverter.isHan(it.code) }
+        val kanaOrHangul = text.any { Character.UnicodeScript.of(it.code) in KANA_HANGUL }
+        if (han > 0 && !kanaOrHangul && han * 2 >= letters) return DetectionOutcome.Use(Lang.CHINESE, han >= 2)
         if (letters < 3) return DetectionOutcome.Use(fallback, false)          // «ok», «ja», «sí»
 
         val top = guesses.maxByOrNull { it.confidence }
@@ -45,6 +49,7 @@ object DetectionPolicy {
         return DetectionOutcome.Use(topLang, top.confidence >= 0.7f)
     }
 
+    private val KANA_HANGUL = setOf(Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL)
     private val NON_LATIN = setOf("ja", "zh", "ru", "ar", "bg", "hi", "el", "ko", "he", "fa", "uk")
 
     fun baseTag(tag: String): String = tag.substringBefore('-').lowercase()

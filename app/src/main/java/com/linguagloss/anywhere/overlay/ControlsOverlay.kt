@@ -30,13 +30,15 @@ class MenuState(
     val pronunciationAvailable: Boolean,
     val pronunciationOn: Boolean,
     val spanishOn: Boolean,
+    val dictionaryMode: Boolean = false,
+    val appName: String = "WhatsApp",
 )
 
 /**
  * Botón flotante (ventana interactiva INDEPENDIENTE de la capa de traducciones) y
  * paneles auxiliares: menú rápido, selector de idioma y lector ampliado.
  * Toque = alternar, pulsación larga = menú rápido, arrastrar = mover.
- * Todo ocurre sin salir de WhatsApp.
+ * Todo ocurre sin salir de WhatsApp o WeChat.
  */
 class ControlsOverlay(
     private val service: AccessibilityService,
@@ -52,6 +54,8 @@ class ControlsOverlay(
         fun onDisable()               // desactiva la traducción (se reactiva desde la app)
         fun onReaderOpened()
         fun onReaderClosed()
+        fun onToggleDictionary()      // modo normal ↔ modo diccionario
+        fun onReaderWordTap(hit: WordHit) {}
         fun menuState(): MenuState
         fun isDark(): Boolean
     }
@@ -75,19 +79,19 @@ class ControlsOverlay(
     val isReaderOpen: Boolean get() = panelKind == PanelKind.READER
     val isPanelOpen: Boolean get() = panel != null
 
-    fun show(label: String, state: ButtonState, hasMore: Boolean, x: Int, y: Int) {
+    fun show(label: String, state: ButtonState, hasMore: Boolean, x: Int, y: Int, dictionary: Boolean = false) {
         if (container == null) create(x, y)
-        update(label, state, hasMore)
+        update(label, state, hasMore, dictionary)
     }
 
-    fun update(label: String, state: ButtonState, hasMore: Boolean) {
+    fun update(label: String, state: ButtonState, hasMore: Boolean, dictionary: Boolean = false) {
         val m = main ?: return
         m.text = if (state == ButtonState.MODEL_MISSING) "$label!" else label
         m.contentDescription = when (state) {
             ButtonState.ON -> "Traducción activa ($label). Tocar para ver el original; mantener pulsado para más opciones"
             ButtonState.OFF -> "Mostrando el original. Tocar para traducir a $label; mantener pulsado para más opciones"
             ButtonState.MODEL_MISSING -> "Falta descargar un modelo de idioma"
-        }
+        } + if (dictionary) ". Modo diccionario activo: toca una palabra traducida" else ""
         m.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(
@@ -97,7 +101,8 @@ class ControlsOverlay(
                     ButtonState.MODEL_MISSING -> 0xFFB26A00.toInt()
                 },
             )
-            setStroke(dp(2f), 0xCCFFFFFF.toInt())
+            // Modo diccionario: borde ámbar grueso para distinguirlo del modo normal.
+            if (dictionary) setStroke(dp(4f), 0xFFFFC145.toInt()) else setStroke(dp(2f), 0xCCFFFFFF.toInt())
         }
         more?.visibility = if (hasMore) View.VISIBLE else View.GONE
     }
@@ -209,6 +214,7 @@ class ControlsOverlay(
             item("Cambiar idioma (${st.target.buttonCode})") { showLanguagePicker() }
             if (st.pronunciationAvailable) item(if (st.pronunciationOn) "Ocultar pinyin" else "Mostrar pinyin") { callbacks.onTogglePronunciation() }
             item(if (st.spanishOn) "Ocultar español" else "Mostrar español") { callbacks.onToggleSpanish() }
+            item(if (st.dictionaryMode) "Volver al modo normal" else "Activar modo diccionario (tocar palabras)") { callbacks.onToggleDictionary() }
             item(if (st.translating) "Ver original" else "Ver traducción") { callbacks.onViewOriginal() }
             item("Abrir lector ampliado") { openReaderRequest() }
             item("Desactivar traducción") { callbacks.onDisable() }
@@ -233,10 +239,10 @@ class ControlsOverlay(
     private fun openReaderRequest() { dismissPanel(); callbacks.onReaderOpened() }
 
     /** Abre el lector (la primera vez) y/o actualiza su contenido sin perder el desplazamiento. */
-    fun showReader(entries: List<ReaderEntry>, theme: BubbleTheme, fontScale: Float) {
+    fun showReader(entries: List<ReaderEntry>, theme: BubbleTheme, fontScale: Float, source: UnitSource) {
         val dark = callbacks.isDark()
         if (panelKind != PanelKind.READER) {
-            val r = ReaderPanel(service, dark)
+            val r = ReaderPanel(service, dark, source) { callbacks.onReaderWordTap(it) }
             reader = r
             openPanel(PanelKind.READER, "Lector ampliado", dark, anchored = false, wide = true, custom = r.scroll) { }
         }

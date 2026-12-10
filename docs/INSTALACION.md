@@ -28,7 +28,11 @@ Con la *Protección avanzada* de Android 16 activada, el sistema puede impedir s
 **Ajustes › Apps › LinguaGloss Anywhere › Batería › Sin restricciones**, para que Motorola no lo detenga en segundo plano.
 
 ## 4. Usar
-Abrí WhatsApp y entrá a un chat: aparecen las traducciones y un botón circular con el código del idioma (PL, RU, ZH, AR…).
+En **Ajustes › Aplicaciones compatibles** elegí WhatsApp, WeChat o ambas.
+Abrí WhatsApp o WeChat y entrá a un chat: aparecen las traducciones y un botón circular con el código del idioma (PL, RU, ZH, AR…).
 Tocar = alternar traducido/original · arrastrar = moverlo · **mantener pulsado = menú rápido**: cambiar idioma, mostrar/ocultar pinyin (solo chino), mostrar/ocultar español, ver original, abrir lector ampliado, desactivar traducción.
+**Modo diccionario** (menú del botón, o Ajustes): el borde del botón se vuelve ámbar; tocá cualquier palabra traducida para ver su panel
+(pinyin, significado, otros significados, ✕). El desplazamiento, el teclado, los botones y todo lo que no sea una palabra siguen funcionando.
+En Android 13 o anterior se usa dentro del lector ampliado `≡`.
 Si aparece un botón `≡`, hay mensajes largos: tócalo para leer todo completo (pinyin / caracteres / español).
 Para desactivar todo: interruptor principal de la app (o *Desactivar traducción* del menú; se reactiva desde la app), o desactivar el servicio en Accesibilidad (se borra la caché).

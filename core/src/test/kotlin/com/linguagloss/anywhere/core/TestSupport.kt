@@ -50,9 +50,9 @@ class FakeLayerMeasurer : LayerMeasurer {
             val w = p.sumOf { charW(it) } * size
             lines += maxOf(1, kotlin.math.ceil(w / widthPx).toInt())
         }
-        val perLine = size * 1.2f + if (layer.kind == LayerKind.TARGET_RUBY) size * 0.55f else 0f
-        return (lines * perLine).toInt()
+        return (lines * perLine(layer, size)).toInt()
     }
-    override fun lineHeight(layer: Layer, sizePx: Float): Int =
-        (sizePx * 1.2f + if (layer.kind == LayerKind.TARGET_RUBY) sizePx * 0.55f else 0f).toInt()
+    private fun perLine(layer: Layer, size: Float) = size * 1.2f +
+        (if (layer.kind == LayerKind.TARGET_RUBY) size * 0.55f else 0f) + (if (layer.wordGloss) size * 0.5f else 0f)
+    override fun lineHeight(layer: Layer, sizePx: Float): Int = perLine(layer, sizePx).toInt()
 }

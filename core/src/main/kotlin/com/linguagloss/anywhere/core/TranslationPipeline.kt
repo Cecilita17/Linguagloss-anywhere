@@ -35,12 +35,14 @@ class TranslationPipeline(
             val raw = translateWhole(prepared, source, target)
             MessagePrep.postProcess(original, raw, target)
         }
-        return Translated(translated, spanishLayer(original, source, target, wantSpanish), source, spanishDone = wantSpanish)
+        // Un mensaje ya escrito en el idioma de aprendizaje siempre lleva su traducción al español.
+        val wantEs = wantSpanish || sameLanguage
+        return Translated(translated, spanishLayer(original, source, target, wantEs), source, spanishDone = wantEs)
     }
 
     private suspend fun resolveSource(text: String, spec: SourceSpec): DetectionOutcome {
-        if (!spec.auto || detector == null) return DetectionOutcome.Use(spec.fallback, true)
-        val guesses = try { detector.identify(text) } catch (e: Exception) { emptyList() }
+        if (!spec.auto) return DetectionOutcome.Use(spec.fallback, true)
+        val guesses = try { detector?.identify(text) ?: emptyList() } catch (e: Exception) { emptyList() }
         return DetectionPolicy.resolve(guesses, text, spec.fallback)
     }
 

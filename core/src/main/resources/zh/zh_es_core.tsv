@@ -1,0 +1,326 @@
+# Glosario chino-español curado (LinguaGloss Anywhere, mismo licenciamiento que el proyecto).
+# palabra<TAB>pinyin numérico<TAB>sentidos separados por | (el más habitual primero)<TAB>P = expresión de varias palabras (detección de frases)
+我	wo3	yo|me|mí
+你	ni3	tú|te|ti
+您	nin2	usted
+他	ta1	él
+她	ta1	ella
+它	ta1	ello|eso (cosa, animal)
+我们	wo3 men5	nosotros|nosotras
+你们	ni3 men5	vosotros|ustedes
+他们	ta1 men5	ellos
+她们	ta1 men5	ellas
+咱们	zan2 men5	nosotros (incluye al oyente)
+大家	da4 jia1	todos|todo el mundo
+自己	zi4 ji3	uno mismo|propio
+这	zhe4	este|esta|esto
+那	na4	ese|aquel|entonces
+这个	zhe4 ge5	este|esto
+那个	na4 ge5	ese|aquel|eso
+这里	zhe4 li3	aquí
+那里	na4 li3	allí|ahí
+这儿	zhe4 r5	aquí
+那儿	na4 r5	allí
+哪里	na3 li3	dónde|¿dónde?|de nada (respuesta a un elogio)
+哪儿	na3 r5	dónde
+什么	shen2 me5	qué|algo|cualquier cosa
+谁	shei2	quién
+怎么	zen3 me5	cómo|por qué (sorpresa)
+怎么样	zen3 me5 yang4	qué tal|cómo|¿qué te parece?
+为什么	wei4 shen2 me5	por qué
+多少	duo1 shao5	cuánto|cuántos
+几	ji3	cuántos (pocos)|unos cuantos
+是	shi4	ser|estar|sí
+不	bu4	no
+没	mei2	no (haber/tener)|no (en pasado)
+没有	mei2 you3	no tener|no haber|no (en pasado)
+有	you3	tener|haber
+在	zai4	estar (en)|en|estar haciendo
+的	de5	partícula posesiva («de»)|que (relativo)
+了	le5	partícula de acción completada|ya (cambio de estado)
+吗	ma5	partícula interrogativa
+呢	ne5	partícula interrogativa (¿y…?)|partícula de acción en curso
+吧	ba5	partícula de sugerencia («¿no?», «vamos»)
+啊	a5	¡ah!|partícula enfática
+很	hen3	muy
+太	tai4	demasiado|muy
+也	ye3	también
+都	dou1	todos|ambos|ya
+还	hai2	todavía|aún|además
+就	jiu4	justo|enseguida|precisamente
+才	cai2	solo entonces|recién|apenas
+又	you4	otra vez|de nuevo
+再	zai4	otra vez (en el futuro)|luego
+已经	yi3 jing1	ya
+一起	yi4 qi3	juntos|juntas
+一下	yi2 xia4	un momento|un poco (suaviza el verbo)
+一点儿	yi4 dian3 r5	un poco
+有点儿	you3 dian3 r5	un poco (algo)|algo
+可以	ke3 yi3	poder (tener permiso)|está bien
+能	neng2	poder (ser capaz)
+会	hui4	saber (hacer)|poder|ir a (futuro)|reunión
+想	xiang3	querer|pensar|extrañar
+要	yao4	querer|necesitar|ir a (futuro)
+应该	ying1 gai1	deber|debería
+觉得	jue2 de5	considerar|parecer (a uno)|sentir
+知道	zhi1 dao5	saber|conocer (un hecho)
+认识	ren4 shi5	conocer (a alguien)|reconocer
+喜欢	xi3 huan5	gustar|agradar
+爱	ai4	amar|querer
+希望	xi1 wang4	esperar (desear)|esperanza
+需要	xu1 yao4	necesitar|necesidad
+告诉	gao4 su5	decir (a alguien)|contar
+说	shuo1	decir|hablar
+说话	shuo1 hua4	hablar
+看	kan4	mirar|ver|leer
+看见	kan4 jian4	ver
+听	ting1	escuchar|oír
+去	qu4	ir
+来	lai2	venir|llegar
+回	hui2	volver|regresar
+回家	hui2 jia1	volver a casa
+走	zou3	caminar|irse|marcharse
+到	dao4	llegar|hasta|a
+做	zuo4	hacer|preparar
+干	gan4	hacer|trabajar
+吃	chi1	comer
+喝	he1	beber|tomar
+吃饭	chi1 fan4	comer|almorzar o cenar
+睡觉	shui4 jiao4	dormir|irse a dormir
+起床	qi3 chuang2	levantarse (de la cama)
+工作	gong1 zuo4	trabajo|trabajar
+学习	xue2 xi2	estudiar|aprender
+上班	shang4 ban1	ir a trabajar|estar en el trabajo
+下班	xia4 ban1	salir del trabajo
+休息	xiu1 xi5	descansar|descanso
+买	mai3	comprar
+卖	mai4	vender
+开	kai1	abrir|encender|conducir
+关	guan1	cerrar|apagar
+等	deng3	esperar|etcétera
+找	zhao3	buscar|encontrar
+给	gei3	dar|para|a (alguien)
+用	yong4	usar|con
+打电话	da3 dian4 hua4	llamar por teléfono	P
+发	fa1	enviar|mandar
+帮	bang1	ayudar
+帮忙	bang1 mang2	ayudar|echar una mano
+谢谢	xie4 xie5	gracias
+对不起	dui4 bu5 qi3	perdón|lo siento
+不好意思	bu4 hao3 yi4 si5	disculpa|perdona|me da vergüenza	P
+没关系	mei2 guan1 xi5	no importa|no pasa nada|de nada	P
+没事	mei2 shi4	no pasa nada|está bien|no tengo nada que hacer	P
+没事儿	mei2 shi4 r5	no pasa nada|está bien	P
+没问题	mei2 wen4 ti2	no hay problema|claro	P
+不客气	bu2 ke4 qi5	de nada	P
+不用谢	bu2 yong4 xie4	de nada	P
+不知道	bu4 zhi1 dao5	no sé|no saber	P
+不一定	bu4 yi2 ding4	no necesariamente|quizá no	P
+什么时候	shen2 me5 shi2 hou5	cuándo|¿cuándo?	P
+怎么了	zen3 me5 le5	¿qué pasa?|¿qué te pasa?	P
+怎么办	zen3 me5 ban4	¿qué hacemos?|¿qué hago?	P
+怎么回事	zen3 me5 hui2 shi4	¿qué pasó?|¿qué ocurre?	P
+等一下	deng3 yi2 xia4	espera un momento|un momento	P
+一会儿	yi2 hui4 r5	un rato|en un momento
+马上	ma3 shang4	enseguida|ya mismo
+好久不见	hao3 jiu3 bu2 jian4	cuánto tiempo sin vernos	P
+太好了	tai4 hao3 le5	¡genial!|¡qué bien!	P
+加油	jia1 you2	¡ánimo!|¡vamos!|echar gasolina
+辛苦了	xin1 ku3 le5	gracias por tu esfuerzo|buen trabajo	P
+别担心	bie2 dan1 xin1	no te preocupes	P
+不着急	bu4 zhao2 ji2	no hay prisa|tranquilo	P
+没办法	mei2 ban4 fa3	no hay nada que hacer|no hay manera	P
+对不对	dui4 bu5 dui4	¿verdad?|¿no es así?	P
+是不是	shi4 bu5 shi4	¿es así?|¿no?	P
+好不好	hao3 bu5 hao3	¿vale?|¿te parece bien?	P
+要不要	yao4 bu5 yao4	¿quieres…?|¿hace falta?	P
+能不能	neng2 bu5 neng2	¿puedes…?|¿se puede?	P
+可不可以	ke3 bu5 ke3 yi3	¿se puede?|¿puedo?	P
+有没有	you3 mei2 you3	¿hay…?|¿tienes…?	P
+去哪儿	qu4 na3 r5	¿adónde vas?|ir a dónde	P
+在哪儿	zai4 na3 r5	¿dónde estás?|¿dónde está?	P
+多少钱	duo1 shao5 qian2	¿cuánto cuesta?	P
+晚上好	wan3 shang5 hao3	buenas noches (saludo)	P
+早上好	zao3 shang5 hao3	buenos días	P
+明天见	ming2 tian1 jian4	hasta mañana	P
+回头见	hui2 tou2 jian4	hasta luego	P
+生日快乐	sheng1 ri4 kuai4 le4	feliz cumpleaños	P
+新年快乐	xin1 nian2 kuai4 le4	feliz año nuevo	P
+一路平安	yi2 lu4 ping2 an1	buen viaje	P
+慢慢来	man4 man4 lai2	sin prisa|poco a poco	P
+你好	ni3 hao3	hola
+您好	nin2 hao3	hola (formal)|buenos días
+早	zao3	temprano|¡buenos días!
+晚安	wan3 an1	buenas noches (al despedirse)
+再见	zai4 jian4	adiós|hasta luego
+拜拜	bai2 bai2	chao|adiós
+好	hao3	bien|bueno|vale
+好的	hao3 de5	vale|de acuerdo|está bien
+对	dui4	correcto|cierto|sí
+行	xing2	vale|está bien|poder
+当然	dang1 ran2	claro|por supuesto
+真的	zhen1 de5	de verdad|en serio
+真	zhen1	realmente|verdadero
+非常	fei1 chang2	muy|sumamente
+特别	te4 bie2	especialmente|especial
+比较	bi3 jiao4	bastante|relativamente|comparar
+最	zui4	el más|lo más
+更	geng4	más|aún más
+一定	yi2 ding4	sin falta|seguro|seguramente
+可能	ke3 neng2	quizás|posible|posiblemente
+其实	qi2 shi2	en realidad
+但是	dan4 shi4	pero
+可是	ke3 shi4	pero|sin embargo
+不过	bu2 guo4	pero|sin embargo|solo
+因为	yin1 wei4	porque
+所以	suo3 yi3	por eso|así que
+如果	ru2 guo3	si (condicional)
+然后	ran2 hou4	luego|después
+还是	hai2 shi5	o (en preguntas)|todavía|mejor (sugerencia)
+或者	huo4 zhe3	o
+和	he2	y|con
+跟	gen1	con|y|seguir
+虽然	sui1 ran2	aunque
+今天	jin1 tian1	hoy
+明天	ming2 tian1	mañana
+昨天	zuo2 tian1	ayer
+现在	xian4 zai4	ahora
+刚才	gang1 cai2	hace un momento
+以后	yi3 hou4	después|en el futuro
+以前	yi3 qian2	antes
+早上	zao3 shang5	por la mañana|mañana (temprano)
+上午	shang4 wu3	por la mañana
+中午	zhong1 wu3	mediodía
+下午	xia4 wu3	por la tarde
+晚上	wan3 shang5	por la noche|noche
+周末	zhou1 mo4	fin de semana
+时候	shi2 hou5	momento|cuando (…的时候)
+时间	shi2 jian1	tiempo|hora|momento
+点	dian3	en punto (hora)|punto|pedir (comida)
+分钟	fen1 zhong1	minuto
+小时	xiao3 shi2	hora (duración)
+天	tian1	día|cielo
+年	nian2	año
+月	yue4	mes|luna
+星期	xing1 qi1	semana
+朋友	peng2 you5	amigo|amiga
+家	jia1	casa|hogar|familia
+家人	jia1 ren2	familia|familiares
+妈妈	ma1 ma5	mamá
+爸爸	ba4 ba5	papá
+孩子	hai2 zi5	niño|hijo
+老师	lao3 shi1	profesor|profesora
+同学	tong2 xue2	compañero de clase
+同事	tong2 shi4	colega|compañero de trabajo
+人	ren2	persona|gente
+男朋友	nan2 peng2 you5	novio
+女朋友	nv3 peng2 you5	novia
+先生	xian1 sheng5	señor|marido
+小姐	xiao3 jie3	señorita
+超市	chao1 shi4	supermercado
+商店	shang1 dian4	tienda
+饭店	fan4 dian4	restaurante|hotel
+餐厅	can1 ting1	restaurante|comedor
+咖啡店	ka1 fei1 dian4	cafetería
+医院	yi1 yuan4	hospital
+学校	xue2 xiao4	escuela|colegio
+公司	gong1 si1	empresa|compañía
+银行	yin2 hang2	banco
+机场	ji1 chang3	aeropuerto
+火车站	huo3 che1 zhan4	estación de tren
+地铁	di4 tie3	metro
+车	che1	coche|vehículo
+出租车	chu1 zu1 che1	taxi
+市中心	shi4 zhong1 xin1	centro de la ciudad
+路	lu4	camino|calle
+地方	di4 fang5	lugar|sitio
+东西	dong1 xi5	cosa|cosas
+钱	qian2	dinero
+手机	shou3 ji1	teléfono móvil|celular
+电话	dian4 hua4	teléfono|llamada
+信息	xin4 xi1	mensaje|información
+消息	xiao1 xi5	noticia|mensaje
+微信	wei1 xin4	WeChat
+照片	zhao4 pian4	foto
+电影	dian4 ying3	película
+音乐	yin1 yue4	música
+饭	fan4	comida|arroz cocido
+菜	cai4	plato (comida)|verdura
+水	shui3	agua
+茶	cha2	té
+咖啡	ka1 fei1	café
+啤酒	pi2 jiu3	cerveza
+中文	zhong1 wen2	chino (idioma)
+汉语	han4 yu3	chino (idioma)
+英语	ying1 yu3	inglés
+西班牙语	xi1 ban1 ya2 yu3	español (idioma)
+中国	zhong1 guo2	China
+问题	wen4 ti2	problema|pregunta
+意思	yi4 si5	significado|idea|intención
+事情	shi4 qing5	asunto|cosa
+事	shi4	asunto|cosa
+办法	ban4 fa3	manera|solución
+机会	ji1 hui4	oportunidad
+关系	guan1 xi5	relación|importar
+感觉	gan3 jue2	sentir|sensación
+开心	kai1 xin1	contento|feliz
+高兴	gao1 xing4	contento|alegre
+快乐	kuai4 le4	feliz|alegre
+累	lei4	cansado
+忙	mang2	ocupado
+饿	e4	hambriento|tener hambre
+冷	leng3	frío
+热	re4	calor|caliente
+漂亮	piao4 liang5	bonito|guapa
+好看	hao3 kan4	bonito|que se ve bien
+好吃	hao3 chi1	rico|sabroso
+贵	gui4	caro
+便宜	pian2 yi5	barato
+大	da4	grande
+小	xiao3	pequeño
+多	duo1	mucho|muchos
+少	shao3	poco|pocos
+新	xin1	nuevo
+旧	jiu4	viejo|usado
+远	yuan3	lejos
+近	jin4	cerca
+快	kuai4	rápido|pronto
+慢	man4	lento
+早点	zao3 dian3	temprano|un poco antes
+方便	fang1 bian4	conveniente|práctico
+重要	zhong4 yao4	importante
+简单	jian3 dan1	sencillo|simple
+容易	rong2 yi4	fácil
+难	nan2	difícil
+有空	you3 kong4	tener tiempo libre|estar libre
+有意思	you3 yi4 si5	interesante|divertido
+差不多	cha4 bu5 duo1	casi|más o menos|parecido
+一样	yi2 yang4	igual|lo mismo
+别	bie2	no (imperativo)|otro
+小心	xiao3 xin1	¡cuidado!|tener cuidado
+注意	zhu4 yi4	prestar atención|cuidado
+放心	fang4 xin1	quedarse tranquilo|no te preocupes
+担心	dan1 xin1	preocuparse
+欢迎	huan1 ying2	bienvenido|dar la bienvenida
+见面	jian4 mian4	verse|encontrarse
+见	jian4	ver|encontrarse con
+聊天	liao2 tian1	charlar|chatear
+玩	wan2	jugar|divertirse|pasear
+旅游	lv3 you2	viajar|turismo
+开始	kai1 shi3	empezar|comienzo
+结束	jie2 shu4	terminar|fin
+准备	zhun3 bei4	preparar|prepararse
+决定	jue2 ding4	decidir|decisión
+同意	tong2 yi4	estar de acuerdo
+记得	ji4 de5	recordar|acordarse
+忘	wang4	olvidar
+忘了	wang4 le5	olvidé|se me olvidó
+明白	ming2 bai5	entender|claro
+懂	dong3	entender
+清楚	qing1 chu5	claro|tener claro
+迟到	chi2 dao4	llegar tarde
+到了	dao4 le5	ya llegué|ya llegó
+出发	chu1 fa1	salir (de viaje)|partir
+一直	yi4 zhi2	siempre|todo el tiempo|todo recto
+经常	jing1 chang2	a menudo
+有时候	you3 shi2 hou5	a veces
