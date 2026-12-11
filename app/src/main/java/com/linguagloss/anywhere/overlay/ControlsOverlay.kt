@@ -275,13 +275,13 @@ class ControlsOverlay(
 
     /** Abre el lector (la primera vez) y/o actualiza su contenido sin perder el desplazamiento. */
     fun showReader(entries: List<ReaderEntry>, theme: BubbleTheme, fontScale: Float, source: UnitSource) {
-        val dark = callbacks.isDark()
-        if (panelKind != PanelKind.READER) {
-            val r = ReaderPanel(service, dark, source) { callbacks.onReaderWordTap(it) }
-            reader = r
-            openPanel(PanelKind.READER, "Lector ampliado", dark, anchored = false, wide = true, custom = r.scroll) { }
+        var current = reader
+        if (current == null) {
+            val dark = callbacks.isDark()
+            current = ReaderPanel(service, dark, source) { callbacks.onReaderWordTap(it) }
+            openPanel(PanelKind.READER, "Lector ampliado", dark, anchored = false, wide = true, readerPanel = current) { }
         }
-        reader?.update(entries, theme, fontScale)
+        current.update(entries, theme, fontScale)
     }
 
     private fun row(label: String, color: Int, bold: Boolean = false, onClick: () -> Unit) = TextView(service).apply {
@@ -295,11 +295,11 @@ class ControlsOverlay(
 
     private fun openPanel(
         kind: PanelKind, title: String, dark: Boolean, anchored: Boolean, wide: Boolean,
-        custom: View? = null, fill: (LinearLayout) -> Unit,
+        readerPanel: ReaderPanel? = null, fill: (LinearLayout) -> Unit,
     ) {
         dismissPanel()
         val (bg, _, accent) = colors(dark)
-        val body: View = custom ?: ScrollView(service).apply {
+        val body: View = readerPanel?.scroll ?: ScrollView(service).apply {
             addView(LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; fill(this) })
         }
         body.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -310,11 +310,16 @@ class ControlsOverlay(
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(dp(16f), dp(14f), dp(16f), dp(6f))
         }
+        val titleBar = if (readerPanel == null) header else LinearLayout(service).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(header, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(row("Cerrar", accent) { dismissPanel() })
+        }
         val root = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply { cornerRadius = dp(20f).toFloat(); setColor(bg) }
             elevation = dp(12f).toFloat()
-            addView(header); addView(body)
+            addView(titleBar); addView(body)
             setOnTouchListener { _, ev -> if (ev.action == MotionEvent.ACTION_OUTSIDE) { dismissPanel(); true } else false }
         }
         val width = if (wide) min(metrics.widthPixels - dp(16f), dp(460f)) else min(metrics.widthPixels - dp(32f), dp(320f))
@@ -334,7 +339,7 @@ class ControlsOverlay(
             } else gravity = Gravity.CENTER
         }
         wm.addView(root, params)
-        panel = root; panelKind = kind
+        panel = root; panelKind = kind; reader = readerPanel
     }
 
     fun dismissPanel() {

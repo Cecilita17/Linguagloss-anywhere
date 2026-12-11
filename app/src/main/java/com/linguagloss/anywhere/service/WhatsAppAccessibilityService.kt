@@ -774,11 +774,18 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         override fun onDisable() = update { it.copy(enabled = false) }
         override fun onReaderOpened() {
             readerOpen = true
+            controls.showReader(emptyList(), BubbleTheme(sampledColors, isDark()), settings.fontScale, unitSource)
+            applyTouchRegions()
             ensureTranslations()           // pide también la capa en español
             render()
             scheduleSnapshot()
         }
-        override fun onReaderClosed() { readerOpen = false; popup.dismiss(); render() }
+        override fun onReaderClosed() {
+            readerOpen = false
+            popup.dismiss()
+            applyTouchRegions()
+            render()
+        }
         override fun onToggleDictionary() {
             val on = !settings.dictionaryMode
             update { it.copy(dictionaryMode = on, showTranslated = if (on) true else it.showTranslated) }
