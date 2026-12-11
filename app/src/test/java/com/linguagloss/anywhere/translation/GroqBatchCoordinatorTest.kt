@@ -30,7 +30,7 @@ class GroqBatchCoordinatorTest {
             requests += batch
             entered.complete(Unit)
             finish.await()
-            batch.indices.associateWith { Translated("Hi!", null, Lang.SPANISH, true) }
+            GroqBatch(batch.indices.associateWith { Translated("Hi!", null, Lang.SPANISH, true, options.model.id) }, GroqReport(options.model))
         }, { saved.complete(Unit) }, {})
         val first = message("Qué hacés, che")
         val neighbor = message("Nos vemos mañana")
@@ -56,7 +56,7 @@ class GroqBatchCoordinatorTest {
         val local = mutableListOf<String>()
         val queue = GroqBatchCoordinator(this, { batch, _, _, _, _ ->
             sent.complete(batch)
-            emptyMap()
+            GroqBatch(report = GroqReport(options.model, GroqError.AUTH))
         }, {}, { local += it })
         val safe = message("Traé el mate")
         val code = message("Mi código de verificación es 12345")

@@ -12,8 +12,8 @@ android {
         applicationId = "com.linguagloss.anywhere"
         minSdk = 29          // Android 10
         targetSdk = 36       // Android 16
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.4.1"
     }
 
     signingConfigs {
@@ -77,4 +77,5 @@ dependencies {
     implementation("com.google.mlkit:language-id:17.0.6")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

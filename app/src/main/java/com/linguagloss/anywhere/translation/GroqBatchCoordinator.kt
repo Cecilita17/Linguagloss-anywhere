@@ -15,13 +15,13 @@ import kotlinx.coroutines.launch
 /** Main-thread scheduler. One active batch; subsequent batches use the latest visible messages. */
 internal class GroqBatchCoordinator(
     private val scope: CoroutineScope,
-    private val translate: suspend (List<GroqMessage>, SourceSpec, Lang, GroqOptions, ChatApp) -> Map<Int, Translated>,
+    private val translate: suspend (List<GroqMessage>, SourceSpec, Lang, GroqOptions, ChatApp) -> GroqBatch,
     private val onResult: () -> Unit,
     private val fallback: (Collection<String>) -> Unit,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
-    private data class Key(val source: SourceSpec, val target: Lang, val model: GroqModel, val message: GroqMessage)
-    private data class Failure(val attempts: Int, val at: Long)
+    private data class Key(val source: SourceSpec, val target: Lang, val model: GroqModel, val contextual: Boolean, val message: GroqMessage, val prompt: Int = GroqProtocol.PROMPT_VERSION)
+    private data class Failure(val attempts: Int, val at: Long, val reason: GroqError)
     private class LruMap<K, V>(private val capacity: Int) : LinkedHashMap<K, V>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > capacity
     }
@@ -39,14 +39,37 @@ internal class GroqBatchCoordinator(
     var duplicates = 0L
         private set
 
-    fun lookup(text: String, source: SourceSpec, target: Lang, options: GroqOptions): Translated? =
-        cache.get(Key(source, target, options.model, GroqMessage(text,
-            if (options.context) contexts.get(text).orEmpty() else emptyList())))
+    var latest: GroqReport? = null
+        private set
+    var latestSuccess: GroqReport? = null
+        private set
+    var latestError: GroqReport? = null
+        private set
+    var translatedCount = 0L
+        private set
+    private var excludedTexts = emptySet<String>()
+
+    private fun key(text: String, source: SourceSpec, target: Lang, options: GroqOptions) =
+        Key(source, target, options.model, options.context,
+            GroqMessage(text, if (options.context) contexts[text].orEmpty() else emptyList()))
+
+    fun lookup(text: String, source: SourceSpec, target: Lang, options: GroqOptions) =
+        cache[key(text, source, target, options)]
+
+    fun failure(text: String, source: SourceSpec, target: Lang, options: GroqOptions): GroqError? =
+        if (text in excludedTexts) GroqError.PRIVATE else failures[key(text, source, target, options)]?.reason
+
+    fun retryVisible(texts: Collection<String>) {
+        cancelWork()
+        cache.keys.removeAll { it.message.text in texts }
+        failures.keys.removeAll { it.message.text in texts }
+    }
 
     fun submit(messages: List<ChatMessage>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp) {
         val texts = messages.map { it.text }
         val eligible = messages.map { it.hasDirectText && TextClassifier.isTranslatable(it.text) && isShareable(it.text) }
         val excluded = texts.filterIndexed { index, _ -> !eligible[index] }
+        excludedTexts = excluded.toSet()
         if (options.fallback && excluded.isNotEmpty()) fallback(excluded)
         val keys = texts.mapIndexedNotNull { index, text ->
             if (!eligible[index]) return@mapIndexedNotNull null
@@ -57,7 +80,7 @@ internal class GroqBatchCoordinator(
                 contexts.put(text, nearby)
                 nearby
             }
-            Key(source, target, options.model, GroqMessage(text, context))
+            Key(source, target, options.model, options.context, GroqMessage(text, context))
         }.distinct()
         cacheHits += keys.count { it !in visible && cache.get(it) != null }
         duplicates += keys.count { it in pending }
@@ -75,10 +98,9 @@ internal class GroqBatchCoordinator(
                 }
                 if (options.fallback && unavailable.isNotEmpty()) fallback(unavailable.map { it.message.text })
                 var chars = 0
-                val batch = missing.filter { it !in unavailable }.take(8).takeWhile {
-                    chars += it.message.text.length
-                    chars <= 1000
-                }
+                val candidates = missing.filter { it !in unavailable }
+                val batch = if ((candidates.firstOrNull()?.message?.text?.length ?: 0) > 1000) candidates.take(1)
+                    else candidates.take(6).takeWhile { chars += it.message.text.length; chars <= 1500 }
                 if (batch.isEmpty()) break
                 pending = batch.toSet()
                 val result = try {
@@ -86,21 +108,31 @@ internal class GroqBatchCoordinator(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    emptyMap()
+                    GroqBatch(report = GroqReport(options.model, GroqError.NETWORK))
                 }
                 pending = emptySet()
+                latest = result.report
+                if (result.translations.isNotEmpty()) latestSuccess = result.report
+                if (result.report.error != null) latestError = result.report
                 batch.forEachIndexed { index, key ->
-                    val translated = result[index]
+                    val translated = result.translations[index]
                     if (translated != null) {
                         cache.put(key, translated)
+                        translatedCount++
                         failures.remove(key)
                     } else {
-                        failures.put(key, Failure((failures.get(key)?.attempts ?: 0) + 1, clock()))
+                        failures.put(key, Failure((failures.get(key)?.attempts ?: 0) + 1, clock(), result.report.error ?: GroqError.INVALID))
                     }
                 }
-                if (result.isNotEmpty()) onResult()
-                if (result.isEmpty()) {
-                    if (options.fallback) fallback(visible.filter { cache.get(it) == null }.map { it.message.text })
+                val failed = batch.filter { cache[it] == null }
+                if (options.fallback && failed.isNotEmpty()) fallback(failed.map { it.message.text })
+                onResult()
+                if (result.translations.isEmpty() && result.report.error !in setOf(GroqError.INVALID, GroqError.TRUNCATED)) {
+                    for (key in visible.filter { cache[it] == null && it !in batch }) {
+                        failures[key] = Failure(1, clock(), result.report.error ?: GroqError.INVALID)
+                        if (options.fallback) fallback(listOf(key.message.text))
+                    }
+                    onResult()
                     break
                 }
             }
@@ -113,6 +145,7 @@ internal class GroqBatchCoordinator(
         job?.cancel()
         pending = emptySet()
         visible = emptyList()
+        excludedTexts = emptySet()
     }
 
     fun reset() {
@@ -126,7 +159,7 @@ internal class GroqBatchCoordinator(
         cache.clear()
     }
 
-    private fun isShareable(text: String): Boolean = text.length in 1..700 && !sensitive.containsMatchIn(text)
+    private fun isShareable(text: String): Boolean = text.isNotBlank() && !sensitive.containsMatchIn(text)
 
     private companion object {
         val sensitive = Regex(

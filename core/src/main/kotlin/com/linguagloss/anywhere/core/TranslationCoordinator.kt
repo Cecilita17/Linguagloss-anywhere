@@ -27,6 +27,8 @@ class TranslationCoordinator(
     private val lock = Any()
     private var generation = 0
     private var closed = false
+    private var completed = 0L
+    fun completedCount(): Long = synchronized(lock) { completed }
 
     fun key(text: String, spec: SourceSpec, target: Lang) =
         TranslationCache.Key(spec.keyCode, target.code, text.trim())
@@ -55,6 +57,7 @@ class TranslationCoordinator(
                             if (!closed && gen == generation) {
                                 pending.remove(k)
                                 cache.put(k, result)
+                                if (cached == null) completed++
                                 failedAt.remove(k)
                                 accepted = true
                             }

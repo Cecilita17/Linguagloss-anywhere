@@ -140,3 +140,50 @@ sin red, con una clave inválida y con un límite de USD 0, activando y desactiv
 respaldo. Al volver a mensajes en caché, deben aumentar los aciertos sin aumentar las
 solicitudes. Las pruebas de CI y el chat simulado no verifican el comportamiento en
 dispositivos físicos ni miden calidad o latencia de Groq.
+
+## Auditoría de Groq y comparación de motores (0.4.1)
+
+### Evidencia de la versión 0.4.0
+
+- El indicador naranja `ZH!` procedía de `MODEL_MISSING`. Solo se asignaba
+  cuando Groq no estaba activo para la app en primer plano y faltaba un modelo
+  local requerido o quedaba un aviso de ML Kit en memoria. Groq requería
+  habilitación general y autorización independiente por app. La prueba de
+  conexión consultaba el catálogo, aunque no realizaba una traducción.
+- Con Groq activo y respaldo habilitado, el servicio podía elegir una entrada
+  previa de ML Kit antes de que Groq respondiera. El motor local y el remoto
+  ya tenían cachés distintas. La mezcla ocurría al elegir qué resultado dibujar,
+  y el resultado mostrado no registraba procedencia.
+- El filtro remoto excluía los mensajes de más de 700 caracteres. Las respuestas
+  con `finish_reason: length`, errores HTTP y errores de JSON podían acabar
+  como un lote vacío seguido de respaldo local. Un solo ID inválido podía
+  invalidar todo el lote. El parser leía `message.content`; no hay evidencia
+  en el código de que leyera el campo separado de razonamiento. La reserva
+  conservadora podía bloquear una solicitud sin explicar el motivo.
+- La documentación pública de [modelos](https://console.groq.com/docs/models),
+  [salidas estructuradas](https://console.groq.com/docs/structured-outputs) y
+  [razonamiento](https://console.groq.com/docs/reasoning) lista
+  `openai/gpt-oss-20b` y `openai/gpt-oss-120b`, JSON de esquema estricto y
+  `include_reasoning: false`. El razonamiento sigue consumiendo tokens de salida
+  y omitirlo del JSON no elimina ese consumo.
+
+### Comprobación con una clave personal
+
+En **Probar traducción**, introducir una frase ficticia, seleccionar chino y
+comparar ML Kit con ambos modelos. Cada resultado muestra el motor solicitado,
+latencia, tokens y error si corresponde. La prueba Groq consume presupuesto
+y envía únicamente el texto manual. El menú del botón flotante abre el
+diagnóstico de la sesión y el lector muestra el modelo por mensaje.
+
+La nueva versión distingue clave, autorización, presupuesto, red, HTTP,
+respuesta incompleta y JSON inesperado. El respaldo se muestra únicamente
+para un mensaje elegible que haya fallado o un mensaje excluido por privacidad.
+El modelo, modo de origen, destino, contexto y versión del prompt identifican
+la caché remota. El botón de reintento invalida entradas para los textos visibles.
+La limpieza de caché conserva preferencias, clave y modelos descargados.
+
+Las pruebas con respuestas simuladas verifican el protocolo y la selección
+del motor. Confirmar con la API requiere una clave real y confirmar el
+resultado de esa solicitud. Los datos de la sesión 0.4.0 no permiten atribuir
+la calidad observada a un proveedor específico. La detección de mensajes largos
+sigue dependiendo del texto que expone la app de chat por accesibilidad.

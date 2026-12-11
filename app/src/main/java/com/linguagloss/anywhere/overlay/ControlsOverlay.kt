@@ -21,7 +21,23 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-enum class ButtonState { ON, OFF, MODEL_MISSING }
+enum class ButtonState(val badge: String, val color: Int) {
+    AI("AI", 0xFF1F6F5E.toInt()), ML("ML", 0xFF1C527F.toInt()),
+    FALLBACK("ML!", 0xFF964800.toInt()), ERROR("ERR", 0xFF9A2424.toInt()),
+    WAITING("…", 0xFF52615F.toInt()), MIX("MIX", 0xFF684989.toInt()),
+    OFF("", 0xFF52615F.toInt());
+
+    companion object {
+        fun resolve(models: Collection<String>, fallback: Boolean, error: Boolean, enabled: Boolean): ButtonState = when {
+            !enabled -> OFF
+            models.distinct().size > 1 -> MIX
+            models.firstOrNull() == "ML Kit" -> if (fallback) FALLBACK else ML
+            models.isNotEmpty() -> AI
+            error -> ERROR
+            else -> WAITING
+        }
+    }
+}
 
 /** Estado que necesita el menú rápido para mostrar sus opciones. */
 class MenuState(
@@ -58,9 +74,13 @@ class ControlsOverlay(
         fun onReaderWordTap(hit: WordHit) {}
         fun menuState(): MenuState
         fun isDark(): Boolean
+        fun diagnostics(): List<String>
+        fun retryGroq()
+        fun clearTranslations()
+        fun canRetryGroq(): Boolean
     }
 
-    private enum class PanelKind { MENU, LANGUAGE, READER }
+    private enum class PanelKind { MENU, LANGUAGE, READER, DIAGNOSTICS }
 
     private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val metrics = service.resources.displayMetrics
@@ -86,21 +106,17 @@ class ControlsOverlay(
 
     fun update(label: String, state: ButtonState, hasMore: Boolean, dictionary: Boolean = false) {
         val m = main ?: return
-        m.text = if (state == ButtonState.MODEL_MISSING) "$label!" else label
-        m.contentDescription = when (state) {
-            ButtonState.ON -> "Traducción activa ($label). Tocar para ver el original; mantener pulsado para más opciones"
-            ButtonState.OFF -> "Mostrando el original. Tocar para traducir a $label; mantener pulsado para más opciones"
-            ButtonState.MODEL_MISSING -> "Falta descargar un modelo de idioma"
-        } + if (dictionary) ". Modo diccionario activo: toca una palabra traducida" else ""
+        val display = if (state.badge.isEmpty()) label else "$label · ${state.badge}"
+        m.text = display
+        m.contentDescription = "$display. Mantener pulsado para opciones de traducción"
+        m.setOnClickListener {
+            if (state == ButtonState.ERROR || state == ButtonState.FALLBACK) showDiagnostics()
+            else callbacks.onToggle()
+        }
         m.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(
-                when (state) {
-                    ButtonState.ON -> 0xFF1F6F5E.toInt()
-                    ButtonState.OFF -> 0xCC5F6B68.toInt()
-                    ButtonState.MODEL_MISSING -> 0xFFB26A00.toInt()
-                },
-            )
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(23f).toFloat()
+            setColor(state.color)
             // Modo diccionario: borde ámbar grueso para distinguirlo del modo normal.
             if (dictionary) setStroke(dp(4f), 0xFFFFC145.toInt()) else setStroke(dp(2f), 0xCCFFFFFF.toInt())
         }
@@ -108,13 +124,14 @@ class ControlsOverlay(
     }
 
     private fun create(x: Int, y: Int) {
-        val size = dp(46f)
+        val size = dp(90f)
+        val height = dp(46f)
         val tv = TextView(service).apply {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(size, size)
+            layoutParams = LinearLayout.LayoutParams(size, height)
             elevation = dp(4f).toFloat()
         }
         val moreBtn = TextView(service).apply {
@@ -143,7 +160,7 @@ class ControlsOverlay(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            this.x = if (x >= 0) x else metrics.widthPixels - size - dp(8f)
+            this.x = if (x >= 0) x.coerceAtMost(max(0, metrics.widthPixels - size)) else metrics.widthPixels - size - dp(8f)
             this.y = if (y >= 0) y else (metrics.heightPixels * 0.35f).toInt()
             title = "LinguaGloss button"
         }
@@ -216,8 +233,26 @@ class ControlsOverlay(
             item(if (st.spanishOn) "Ocultar español" else "Mostrar español") { callbacks.onToggleSpanish() }
             item(if (st.dictionaryMode) "Volver al modo normal" else "Activar modo diccionario (tocar palabras)") { callbacks.onToggleDictionary() }
             item(if (st.translating) "Ver original" else "Ver traducción") { callbacks.onViewOriginal() }
+            item("Diagnóstico de traducción") { showDiagnostics() }
             item("Abrir lector ampliado") { openReaderRequest() }
             item("Desactivar traducción") { callbacks.onDisable() }
+        }
+    }
+
+    private fun showDiagnostics() {
+        val dark = callbacks.isDark()
+        val (_, color, _) = colors(dark)
+        openPanel(PanelKind.DIAGNOSTICS, "Diagnóstico de traducción", dark, anchored = false, wide = true) { list ->
+            for (line in callbacks.diagnostics()) list.addView(TextView(service).apply {
+                text = line
+                setTextColor(color)
+                setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
+            })
+            if (callbacks.canRetryGroq()) list.addView(row("Volver a traducir mensajes visibles con Groq", color, true) {
+                dismissPanel(); callbacks.retryGroq()
+            })
+            list.addView(row("Limpiar caché de traducciones", color, true) { dismissPanel(); callbacks.clearTranslations() })
+            list.addView(row("Cerrar", color) { dismissPanel() })
         }
     }
 

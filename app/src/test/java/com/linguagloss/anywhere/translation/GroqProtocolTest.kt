@@ -1,0 +1,69 @@
+package com.linguagloss.anywhere.translation
+
+import com.linguagloss.anywhere.core.Lang
+import com.linguagloss.anywhere.overlay.ButtonState
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class GroqProtocolTest {
+    private val model = GroqModel.OSS_120B
+    private val source = listOf(GroqMessage("Estos días estuve reflexionando mucho.", emptyList()))
+    private val report = GroqReport(model)
+
+    private fun response(content: String, finish: String = "stop") = JSONObject().put("choices",
+        JSONArray().put(JSONObject().put("finish_reason", finish)
+            .put("message", JSONObject().put("content", content).put("reasoning", "private chain"))))
+
+    @Test fun finalContentHasProvenanceAndIgnoresReasoning() {
+        val content = """{"results":[{"id":0,"source":"es","target":"这几天我想了很多。","spanish":"debe usar el original"}]}"""
+        val result = GroqProtocol.parse(response(content), source, Lang.CHINESE, report)
+        assertNull(result.report.error)
+        assertEquals("这几天我想了很多。", result.translations[0]?.target)
+        assertEquals(source[0].text, result.translations[0]?.spanish)
+        assertEquals(model.id, result.translations[0]?.model)
+    }
+
+    @Test fun invalidAndTruncatedResponsesHaveDistinctErrors() {
+        val invalid = GroqProtocol.parse(response("bad JSON"), source, Lang.CHINESE, report)
+        assertEquals(GroqError.INVALID, invalid.report.error)
+        val truncated = GroqProtocol.parse(response("{", "length"), source, Lang.CHINESE, report)
+        assertEquals(GroqError.TRUNCATED, truncated.report.error)
+        assertTrue(truncated.translations.isEmpty())
+    }
+
+    @Test fun malformedItemDoesNotInvalidateValidNeighbors() {
+        val content = """{"results":[{"id":0,"source":"es","target":"你好","spanish":"Hola"},{"id":1,"target":false}]}"""
+        val result = GroqProtocol.parse(response(content), source + source, Lang.CHINESE, report)
+        assertEquals(setOf(0), result.translations.keys)
+        assertEquals(GroqError.INVALID, result.report.error)
+    }
+
+    @Test fun mapsHttpFailures() {
+        assertEquals(GroqError.AUTH, GroqProtocol.error(401))
+        assertEquals(GroqError.FORBIDDEN, GroqProtocol.error(403))
+        assertEquals(GroqError.RATE, GroqProtocol.error(429))
+        assertEquals(GroqError.SERVER, GroqProtocol.error(500))
+        assertNull(GroqProtocol.error(200))
+    }
+
+    @Test fun longTextSplitsAtBoundariesWithoutDroppingText() {
+        val text = "La primera parte. ".repeat(40) + "\n\n" +
+            "Otro párrafo con emoji 👋🏽 y mandarín 中文. ".repeat(80)
+        val chunks = GroqProtocol.chunks(text)
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length <= 1000 })
+        assertTrue(chunks.first().endsWith("\n"))
+        assertEquals(text, chunks.joinToString(""))
+    }
+
+    @Test fun indicatorsDescribeActualTranslations() {
+        assertEquals(ButtonState.AI, ButtonState.resolve(listOf(model.id), false, false, true))
+        assertEquals(ButtonState.ML, ButtonState.resolve(listOf("ML Kit", "ML Kit"), false, false, true))
+        assertEquals(ButtonState.FALLBACK, ButtonState.resolve(listOf("ML Kit"), true, false, true))
+        assertEquals(ButtonState.MIX, ButtonState.resolve(listOf(model.id, "ML Kit"), true, false, true))
+        assertEquals(ButtonState.ERROR, ButtonState.resolve(emptyList(), false, true, true))
+        assertEquals(ButtonState.WAITING, ButtonState.resolve(emptyList(), false, false, true))
+    }
+}

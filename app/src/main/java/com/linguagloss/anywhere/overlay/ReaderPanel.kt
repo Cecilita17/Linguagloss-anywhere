@@ -123,6 +123,12 @@ class ReaderPanel(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply { topMargin = dp(8f); if (e.side == Side.SENT) marginStart = dp(24f) else marginEnd = dp(24f) }
             }
+            list.addView(TextView(context).apply {
+                text = e.provenance
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(if (dark) 0xFFE9EDEF.toInt() else 0xFF111B21.toInt())
+                setPadding(dp(8f), dp(12f), dp(8f), 0)
+            })
             list.addView(card)
         }
         scroll.post { scroll.scrollTo(0, keep) }

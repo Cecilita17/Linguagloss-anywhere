@@ -112,11 +112,14 @@ class GroqSettings(context: Context) {
     private fun count(period: String, current: String, name: String) =
         if (prefs.getString(period, null) == current) prefs.getLong(name, 0) else 0
 
-    @Synchronized internal fun reserve(cost: Long, expected: GroqOptions, app: ChatApp): String? {
-        if (options.value != expected || !expected.active(app)) return null
+    @Synchronized internal fun reserve(cost: Long, expected: GroqOptions, app: ChatApp?): String {
+        val current = options.value
+        val allowed = if (app == null) current.enabled && current.copy(model = expected.model) == expected
+            else current == expected && expected.active(app)
+        if (!allowed) throw GroqRejected(GroqError.DISABLED)
+        val key = runCatching { readKey() }.getOrNull() ?: throw GroqRejected(GroqError.KEY)
         val usage = readUsage()
-        if (usage.costMicros + cost > expected.budgetMicros) return null
-        val key = readKey() ?: return null
+        if (cost > current.budgetMicros - usage.costMicros) throw GroqRejected(GroqError.BUDGET)
         saveUsage(usage.copy(today = usage.today + 1, month = usage.month + 1, costMicros = usage.costMicros + cost))
         return key
     }

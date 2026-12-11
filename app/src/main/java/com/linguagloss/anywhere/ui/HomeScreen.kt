@@ -136,6 +136,7 @@ fun HomeScreen(
         }
 
         TranslationEngineSettings()
+        TranslationTestSettings(s.target)
 
         // Idiomas
         SectionCard("Idiomas") {

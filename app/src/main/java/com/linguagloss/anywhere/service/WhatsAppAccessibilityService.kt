@@ -48,6 +48,9 @@ import com.linguagloss.anywhere.overlay.WordPopup
 import com.linguagloss.anywhere.sim.SimulatedChatActivity
 import com.linguagloss.anywhere.translation.MlKitLanguageDetector
 import com.linguagloss.anywhere.translation.GroqOptions
+import com.linguagloss.anywhere.translation.GroqBatch
+import com.linguagloss.anywhere.translation.GroqReport
+import com.linguagloss.anywhere.translation.GroqError
 import com.linguagloss.anywhere.translation.GroqBatchCoordinator
 import com.linguagloss.anywhere.translation.LocalTranslationProvider
 import kotlinx.coroutines.CoroutineScope
@@ -142,7 +145,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         groq = GroqBatchCoordinator(scope, { messages, source, target, options, app ->
             if (settings.enabled && isTarget(app.packageName) && foregroundPackage() == app.packageName) {
                 linguaApp.groqProvider.translate(messages, source, target, options, app)
-            } else emptyMap()
+            } else GroqBatch(report = GroqReport(options.model, GroqError.DISABLED))
         }, ::scheduleRender, ::submitLocal)
         glossMemo = AsyncMemo(
             scope = CoroutineScope(job + Dispatchers.Default),
@@ -608,8 +611,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val app = currentApp
         val texts = r.messages.map { it.text }
         if (remoteActive && app != null) {
-            if (groqOptions.hasKey) groq.submit(r.messages, s.sourceSpec, s.target, groqOptions, app)
-            else if (groqOptions.fallback) submitLocal(texts)
+            groq.submit(r.messages, s.sourceSpec, s.target, groqOptions, app)
         } else submitLocal(texts)
     }
 
@@ -640,17 +642,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         if (!s.showTranslated && !readerOpen) { hits = emptyList(); clearOverlay(); return }
 
         val theme = BubbleTheme(sampledColors, isDark())
-        val spec = s.sourceSpec
         if (renderJob?.isActive == true) { renderAgain = true; return }
         val renderEpoch = epoch
         renderJob = scope.launch {
             try {
-                val useGroq = remoteActive
                 val options = groqOptions
-                val translations = r.messages.associate { (text) ->
-                    text to ((if (useGroq) groq.lookup(text, spec, s.target, options) else null)
-                        ?: if (!useGroq || options.fallback) coordinator.lookup(text, spec, s.target) else null)
-                }
+                val translations = r.messages.associate { (text) -> text to visibleTranslation(text) }
                 val translationOf = { text: String -> translations[text] }
                 val built: BuiltOverlay? = if (s.showTranslated) withContext(worker) { builder.build(r, s, theme, translationOf) } else null
                 val entries = if (readerOpen) withContext(worker) { builder.readerEntries(r, s, translationOf) } else null
@@ -724,14 +721,29 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
     // ------------------------------------------------------------------ controles
 
+    private fun visibleTranslation(text: String): Translated? {
+        val s = settings
+        val local = coordinator.lookup(text, s.sourceSpec, s.target)
+        if (!remoteActive) return local
+        return groq.lookup(text, s.sourceSpec, s.target, groqOptions) ?: if (groqOptions.fallback) {
+            groq.failure(text, s.sourceSpec, s.target, groqOptions)?.let { local?.copy(fallbackReason = it.label) }
+        } else null
+    }
+
     private fun updateControls() {
         val s = settings
         if (!foreground || !s.enabled || !inConversation) { controls.hide(); return }
-        val state = when {
-            !remoteActive && (modelReady == false || ServiceStatus.missingModels.value.isNotEmpty()) -> ButtonState.MODEL_MISSING
-            s.showTranslated -> ButtonState.ON
-            else -> ButtonState.OFF
+        val messages = lastResult?.messages.orEmpty()
+        val actual = drawnItems.map { it.model }.ifEmpty {
+            messages.mapNotNull { visibleTranslation(it.text)?.model }
         }
+        val error = if (remoteActive) messages.any {
+            groq.failure(it.text, s.sourceSpec, s.target, groqOptions) != null &&
+                visibleTranslation(it.text) == null
+        } else modelReady == false || ServiceStatus.missingModels.value.isNotEmpty()
+        val fallback = drawnItems.any { it.fallback != null } || (drawnItems.isEmpty() &&
+            messages.any { visibleTranslation(it.text)?.fallbackReason != null })
+        val state = ButtonState.resolve(actual, fallback, error, s.showTranslated)
         // Sin regiones táctiles (Android < 14) el modo diccionario funciona dentro del lector ampliado: el botón «≡» queda visible.
         val readerFallback = s.dictionaryMode && !TranslationOverlay.supportsTouchRegions
         controls.show(
@@ -771,6 +783,50 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             dictionaryMode = settings.dictionaryMode,
             appName = currentApp?.displayName ?: ServiceStatus.simStyle.displayName,
         )
+        override fun canRetryGroq() = remoteActive
+        override fun retryGroq() {
+            if (!remoteActive) return
+            groq.retryVisible(lastResult?.messages.orEmpty().map { it.text })
+            clearOverlay()
+            if (!settings.showTranslated) update { it.copy(showTranslated = true) }
+            else { ensureTranslations(); scheduleRender() }
+        }
+        override fun clearTranslations() { ServiceStatus.clearCaches(); scheduleSnapshot() }
+        override fun diagnostics(): List<String> {
+            val report = groq.latest
+            val error = groq.latestError
+            val success = groq.latestSuccess
+            val app = currentApp
+            val used = lastResult?.messages.orEmpty().mapNotNull { visibleTranslation(it.text) }
+            val actual = used.map { it.model }.distinct().joinToString().ifEmpty { "Sin traducciones visibles" }
+            val reasons = used.mapNotNull { it.fallbackReason }.distinct().joinToString().ifEmpty { "Sin respaldo visible" }
+            val date = java.text.DateFormat.getDateTimeInstance()
+            val configured = if (groqOptions.enabled) groqOptions.model.id +
+                if (remoteActive) " · autorizado en este chat" else " · sin autorización para ${app?.displayName ?: "el chat simulado"}"
+                else "ML Kit"
+            val connection = when {
+                !remoteActive -> "Modo local en este chat"
+                report == null -> "Sin solicitudes"
+                report.http != null -> "Groq respondió por HTTP"
+                report.error == GroqError.NETWORK -> "Error de red"
+                else -> report.error?.label ?: "Conexión disponible"
+            }
+            return listOf(
+                "Motor configurado · $configured",
+                "Motor y modelo utilizados · $actual",
+                "Conexión · $connection",
+                "Última traducción de Groq · " + (success?.let { date.format(java.util.Date(it.at)) } ?: "Sin respuesta válida"),
+                "Último error · " + (error?.let { "${it.error?.label}${it.http?.let { status -> " (HTTP $status)" }.orEmpty()}" }
+                    ?: if (!remoteActive && modelReady == false) "Falta descargar un modelo local" else "Sin errores registrados"),
+                "Respaldo · $reasons",
+                "Latencia de la última operación · ${report?.elapsedMs ?: 0} ms",
+                "Tokens de la última operación · ${report?.input ?: 0} entrada / ${report?.output ?: 0} salida",
+                "Costo estimado de la última operación · USD " +
+                    String.format(java.util.Locale.US, "%.6f", (report?.costMicros ?: 0) / 1_000_000.0),
+                "Mensajes traducidos en esta sesión · Groq ${groq.translatedCount} / ML Kit ${coordinator.completedCount()}",
+                "Traducciones recuperadas de caché de Groq · ${groq.cacheHits}",
+            )
+        }
         override fun isDark(): Boolean = this@WhatsAppAccessibilityService.isDark()
 
         private fun update(block: (UserSettings) -> UserSettings) {

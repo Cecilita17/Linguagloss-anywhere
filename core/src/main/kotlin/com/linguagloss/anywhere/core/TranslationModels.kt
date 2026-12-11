@@ -14,6 +14,8 @@ data class Translated(
     val detected: Lang?,
     /** Ya se intentó calcular [spanish] (aunque sea null). */
     val spanishDone: Boolean,
+    val model: String = "ML Kit",
+    val fallbackReason: String? = null,
 )
 
 /** Traducción de un mensaje completo (detección + traducción + capa en español). */

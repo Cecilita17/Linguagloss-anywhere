@@ -20,7 +20,7 @@ import com.linguagloss.anywhere.core.UserSettings
 /** Un mensaje listo para pintar: capas apiladas sobre un relleno del color de la burbuja. */
 class DrawItem(
     val plan: LayeredPlan, val blocks: List<Block>, val palette: BubblePalette,
-    val hits: List<WordHit>, val message: ChatMessage,
+    val hits: List<WordHit>, val message: ChatMessage, val model: String = "ML Kit", val fallback: String? = null,
 ) {
     fun at(message: ChatMessage, index: Int): DrawItem {
         val dx = message.bounds.left - this.message.bounds.left
@@ -29,7 +29,7 @@ class DrawItem(
             clipOut = plan.clipOut.map { it.offset(dx, dy) })
         return DrawItem(moved, blocks, palette, hits.map {
             it.copy(box = it.box.offset(dx, dy), group = "m$index:" + it.group.substringAfter(':'))
-        }, message)
+        }, message, model, fallback)
     }
 }
 
@@ -47,7 +47,7 @@ class BuiltOverlay(val items: List<DrawItem>, val hasMore: Boolean) {
 }
 
 /** Entrada del modo lector ampliado (mensaje completo con sus tres capas). */
-class ReaderEntry(val side: Side, val layers: List<Layer>, val original: String)
+class ReaderEntry(val side: Side, val layers: List<Layer>, val original: String, val provenance: String)
 
 /** Colores de burbuja muestreados (o de respaldo) por lado. */
 class BubbleTheme(private val sampled: Map<Side, Int>, private val dark: Boolean) {
@@ -61,7 +61,7 @@ class OverlayBuilder(context: Context, source: UnitSource) {
     private val measurer = AndroidLayerMeasurer(source)
     private val planner = LayeredPlanner(measurer, metrics.density)
     private data class Key(val message: ChatMessage, val layers: List<Layer>, val spanish: String?,
-        val palette: BubblePalette, val size: Float, val sameLanguage: Boolean, val annotations: List<List<InterUnit>>)
+        val palette: BubblePalette, val size: Float, val sameLanguage: Boolean, val annotations: List<List<InterUnit>>, val model: String, val fallback: String?)
     private val layouts = android.util.LruCache<Key, DrawItem>(180)
 
     fun clear() = layouts.evictAll()
@@ -93,7 +93,7 @@ class OverlayBuilder(context: Context, source: UnitSource) {
                 measurer.source.analyze(it.text, it.lang ?: settings.target,
                     it.kind == LayerKind.TARGET_RUBY, it.wordGloss).units
             }
-            val key = Key(relative, layers, t.spanish, palette, baseSize, sameLanguage, annotations)
+            val key = Key(relative, layers, t.spanish, palette, baseSize, sameLanguage, annotations, t.model, t.fallbackReason)
             val saved = layouts.get(key)
             if (saved != null) {
                 items += saved.at(m, index)
@@ -105,7 +105,7 @@ class OverlayBuilder(context: Context, source: UnitSource) {
             val blocks = LayerBlocks.build(plan.layers, plan.sizePx, plan.textBox.width, plan.maxLines, palette, measurer)
             val hits = LayerBlocks.hits(blocks, plan.textBox.left, plan.textBox.top, plan.gapPx, t.spanish, "m$index")
                 .filter { h -> plan.clipOut.none { it.intersects(h.box) } && plan.textBox.intersects(h.box) }
-            val layout = DrawItem(plan, blocks, palette, hits, relative)
+            val layout = DrawItem(plan, blocks, palette, hits, relative, t.model, t.fallbackReason)
             layoutBuilds++
             layouts.put(key, layout)
             items += layout.at(m, index)
@@ -118,7 +118,7 @@ class OverlayBuilder(context: Context, source: UnitSource) {
     fun readerEntries(extraction: ExtractionResult, settings: UserSettings, translationOf: (String) -> Translated?): List<ReaderEntry> =
         extraction.messages.sortedBy { it.bounds.top }.mapNotNull { m ->
             val t = translationOf(m.text) ?: return@mapNotNull null
-            ReaderEntry(m.side, LayerBuilder.wanted(settings, t, includeSpanish = true), m.text)
+            ReaderEntry(m.side, LayerBuilder.wanted(settings, t, includeSpanish = true), m.text, t.model + (t.fallbackReason?.let { " · Respaldo: $it" } ?: ""))
         }
 }
 
