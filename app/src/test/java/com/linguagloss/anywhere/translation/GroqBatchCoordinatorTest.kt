@@ -67,5 +67,55 @@ class GroqBatchCoordinatorTest {
         assertTrue(local.containsAll(listOf(code.text, label.text)))
     }
 
+    @Test fun modelAndContextModesHaveIndependentCaches() = runBlocking {
+        val requests = kotlinx.coroutines.channels.Channel<GroqModel>(4)
+        val results = kotlinx.coroutines.channels.Channel<Unit>(4)
+        val text = message("Siempre pude contar con vos")
+        val queue = GroqBatchCoordinator(this, { _, _, _, o, _ ->
+            requests.send(o.model)
+            GroqBatch(mapOf(0 to Translated("我一直都可以依靠你。", null, Lang.SPANISH, true, o.model.id)),
+                GroqReport(o.model))
+        }, { results.trySend(Unit) }, {})
+        queue.submit(listOf(text), source, target, options, ChatApp.WHATSAPP)
+        withTimeout(2_000) { results.receive() }
+        val alternate = options.copy(model = GroqModel.OSS_120B)
+        val noContext = options.copy(context = false)
+        assertEquals(null, queue.lookup(text.text, source, target, alternate))
+        assertEquals(null, queue.lookup(text.text, source, target, noContext))
+        queue.submit(listOf(text), source, target, alternate, ChatApp.WECHAT)
+        withTimeout(2_000) { results.receive() }
+        assertEquals(options.model.id, queue.lookup(text.text, source, target, options)?.model)
+        assertEquals(alternate.model.id, queue.lookup(text.text, source, target, alternate)?.model)
+        assertEquals(options.model, requests.receive())
+        assertEquals(alternate.model, requests.receive())
+    }
+
+    @Test fun onlyExplicitRemoteFailureAllowsLocalFallback() {
+        val local = Translated("Resultado local", null, Lang.SPANISH, true)
+        val cloud = local.copy(target = "Resultado original de Groq", model = options.model.id)
+        assertEquals(local, selectTranslation(false, false, local, cloud, null))
+        assertEquals(null, selectTranslation(true, true, local, null, null))
+        assertEquals(null, selectTranslation(true, false, local, null, GroqError.AUTH))
+        assertEquals(GroqError.AUTH.label,
+            selectTranslation(true, true, local, null, GroqError.AUTH)?.fallbackReason)
+        assertEquals(cloud, selectTranslation(true, true, local, cloud, GroqError.AUTH))
+    }
+
+    @Test fun longMessageIsScheduledIndividuallyAndIsNotSentToLocal() = runBlocking {
+        val sent = kotlinx.coroutines.channels.Channel<List<GroqMessage>>(4)
+        val paragraph = message("Les quería contar cómo seguimos con esto. ".repeat(40))
+        val small = message("Qué bueno verte")
+        val local = mutableListOf<String>()
+        val queue = GroqBatchCoordinator(this, { batch, _, _, _, _ ->
+            sent.send(batch)
+            GroqBatch(batch.indices.associateWith { Translated("Hola", null, Lang.SPANISH, true, options.model.id) },
+                GroqReport(options.model))
+        }, {}, { local += it })
+        queue.submit(listOf(small, paragraph), source, target, options, ChatApp.WHATSAPP)
+        assertEquals(listOf(small.text), withTimeout(2_000) { sent.receive() }.map { it.text })
+        assertEquals(listOf(paragraph.text), withTimeout(2_000) { sent.receive() }.map { it.text })
+        assertTrue(local.isEmpty())
+    }
+
     private fun message(text: String) = ChatMessage(text, Box(1, 20, 200, 50), Side.RECEIVED)
 }

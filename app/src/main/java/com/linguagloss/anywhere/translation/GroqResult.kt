@@ -16,6 +16,7 @@ internal enum class GroqError(val label: String) {
     NETWORK("No se pudo contactar a Groq"),
     TRUNCATED("Groq agotó los tokens o devolvió una respuesta incompleta"),
     INVALID("Groq devolvió una respuesta con formato inesperado"),
+    TOO_LONG("El mensaje supera el máximo de 16.000 caracteres para Groq"),
     PRIVATE("Mensaje excluido por privacidad o por falta de texto directo"),
 }
 
@@ -38,8 +39,20 @@ internal data class GroqBatch(
 
 internal class GroqRejected(val reason: GroqError) : Exception()
 
+internal fun selectTranslation(
+    remoteEnabled: Boolean, fallbackEnabled: Boolean,
+    local: Translated?, remote: Translated?, error: GroqError?,
+): Translated? = when {
+    !remoteEnabled -> local
+    remote != null -> remote
+    fallbackEnabled && error != null -> local?.copy(fallbackReason = error.label)
+    else -> null
+}
+
 internal object GroqProtocol {
     const val PROMPT_VERSION = 2
+    const val MAX_INPUT = 16_000
+    private val ISO_LANGUAGE = Regex("[a-zA-Z]{2}")
 
     fun error(code: Int): GroqError? = when (code) {
         in 200..299 -> null
@@ -66,6 +79,7 @@ internal object GroqProtocol {
             val original = messages.getOrNull(id)?.text ?: continue
             if (!duplicate.add(id)) { out.remove(id); continue }
             val code = item.opt("source") as? String ?: continue
+            if (!code.matches(ISO_LANGUAGE)) continue
             val lang = Lang.fromCode(code.lowercase())
             val translated = item.opt("target") as? String ?: continue
             val spanish = item.opt("spanish") as? String ?: continue
@@ -75,6 +89,18 @@ internal object GroqProtocol {
                 model = report.model.id)
         }
         return GroqBatch(out, report.copy(error = if (out.size == messages.size) null else GroqError.INVALID))
+    }
+
+    fun join(parts: List<String>, translations: List<String>, target: Lang): String = buildString {
+        translations.forEachIndexed { index, text ->
+            if (index > 0) {
+                val boundary = parts[index - 1].takeLastWhile { it.isWhitespace() } +
+                    parts[index].takeWhile { it.isWhitespace() }
+                if ('\n' in boundary) append(boundary.trim { it != '\n' })
+                else if (target != Lang.CHINESE) append(' ')
+            }
+            append(text.trim())
+        }
     }
 
     /** Preserve paragraph boundaries, and prefer sentences or whitespace within oversized paragraphs. */

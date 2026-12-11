@@ -4,6 +4,7 @@ import com.linguagloss.anywhere.core.ChatApp
 import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.SourceSpec
 import com.linguagloss.anywhere.core.Translated
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -18,14 +19,17 @@ internal data class GroqMessage(val text: String, val context: List<String>, val
 
 class GroqTranslationProvider(private val settings: GroqSettings) {
     private val requestLock = Mutex()
-    private var blockedUntil = 0L
-    private var blockedReport: GroqReport? = null
+    private data class Backoff(val credential: Long, val deadline: Long, val report: GroqReport)
+    private val backoffs = mutableMapOf<GroqModel, Backoff>()
 
     internal suspend fun translate(
         messages: List<GroqMessage>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp?,
     ): GroqBatch = requestLock.withLock {
-        if (android.os.SystemClock.elapsedRealtime() < blockedUntil) {
-            return@withLock GroqBatch(report = blockedReport!!.copy(model = options.model, elapsedMs = 0))
+        val backoff = backoffs[options.model]
+        if (backoff != null && backoff.credential == options.credentialRevision &&
+            android.os.SystemClock.elapsedRealtime() < backoff.deadline
+        ) {
+            return@withLock GroqBatch(report = backoff.report.copy(elapsedMs = 0, input = 0, output = 0))
         }
         val parts = messages.singleOrNull()?.let { GroqProtocol.chunks(it.text) }
         if (parts == null || parts.size == 1) {
@@ -35,7 +39,7 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
             val midpoint = messages.size / 2
             val first = send(messages.take(midpoint), source, target, options, app)
             if (first.report.error in setOf(GroqError.AUTH, GroqError.FORBIDDEN, GroqError.RATE, GroqError.SERVER,
-                    GroqError.BUDGET, GroqError.NETWORK)) return@withLock first
+                    GroqError.BUDGET, GroqError.NETWORK)) return@withLock first.copy(report = combine(initial.report, first.report))
             val second = send(messages.drop(midpoint), source, target, options, app)
             return@withLock GroqBatch(first.translations + second.translations.mapKeys { it.key + midpoint },
                 combine(initial.report, combine(first.report, second.report)).copy(error = first.report.error ?: second.report.error))
@@ -52,8 +56,8 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
         }
         val first = translated.first()
         val joined = first.copy(
-            target = if (translated.all { it.detected == target }) original.text else translated.joinToString("\n") { it.target.trim() },
-            spanish = if (translated.all { it.detected == Lang.SPANISH }) original.text else translated.joinToString("\n") { it.spanish.orEmpty().trim() },
+            target = if (translated.all { it.detected == target }) original.text else GroqProtocol.join(parts, translated.map { it.target }, target),
+            spanish = if (translated.all { it.detected == Lang.SPANISH }) original.text else GroqProtocol.join(parts, translated.map { it.spanish.orEmpty() }, Lang.SPANISH),
         )
         GroqBatch(mapOf(0 to joined), totals)
     }
@@ -95,20 +99,22 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
         val body = payload.toString().toByteArray()
         val reserved = options.model.price(body.size.toLong() + 512, limit.toLong())
         val started = System.nanoTime()
-        val response = try { runInterruptible(Dispatchers.IO) {
-            val period = YearMonth.now()
-            val key = settings.reserve(reserved, options, app)
-            val result = request("chat/completions", key, body)
-            if (result.code in 400..499) settings.settle(period, reserved, 0, 0, 0)
-            val json = result.json
-            val usage = json?.optJSONObject("usage")
-            val input = usage?.optLong("prompt_tokens", -1) ?: -1
-            val output = usage?.optLong("completion_tokens", -1) ?: -1
-            if (result.code in 200..299 && input >= 0 && output >= 0) {
-                settings.settle(period, reserved, options.model.price(input, output), input, output)
+        val response = try {
+            runInterruptible(Dispatchers.IO) {
+                val period = YearMonth.now()
+                val key = settings.reserve(reserved, options, app)
+                val result = request("chat/completions", key, body)
+                if (result.code in 400..499) settings.settle(period, reserved, 0, 0, 0)
+                val json = result.json
+                val usage = json?.optJSONObject("usage")
+                val input = usage?.optLong("prompt_tokens", -1) ?: -1
+                val output = usage?.optLong("completion_tokens", -1) ?: -1
+                if (result.code in 200..299 && input >= 0 && output >= 0) {
+                    settings.settle(period, reserved, options.model.price(input, output), input, output)
+                }
+                result
             }
-            result
-        } } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return GroqBatch(report = GroqReport(options.model, (e as? GroqRejected)?.reason ?: GroqError.NETWORK,
@@ -119,8 +125,8 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
             (System.nanoTime() - started) / 1_000_000, usage?.optLong("prompt_tokens") ?: 0,
             usage?.optLong("completion_tokens") ?: 0)
         if (response.code == 429 || response.code >= 500) {
-            blockedUntil = android.os.SystemClock.elapsedRealtime() + response.retrySeconds * 1000
-            blockedReport = report
+            backoffs[options.model] = Backoff(options.credentialRevision,
+                android.os.SystemClock.elapsedRealtime() + response.retrySeconds * 1000, report)
         }
         return if (report.error != null) GroqBatch(report = report)
             else GroqProtocol.parse(response.json, messages, target, report)

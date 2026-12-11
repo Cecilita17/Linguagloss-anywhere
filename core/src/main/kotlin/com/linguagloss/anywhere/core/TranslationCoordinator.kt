@@ -20,6 +20,7 @@ class TranslationCoordinator(
     private val retryAfterMs: Long = 10_000,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onResult: () -> Unit = {},
+    private val onFailure: () -> Unit = {},
 ) {
     private val semaphore = Semaphore(maxConcurrent)
     private val pending = HashMap<TranslationCache.Key, Job>()
@@ -66,12 +67,14 @@ class TranslationCoordinator(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        synchronized(lock) {
-                            if (gen == generation) {
+                        val accepted = synchronized(lock) {
+                            if (gen != generation) false else {
                                 pending.remove(k)
                                 failedAt[k] = clock()
+                                true
                             }
                         }
+                        if (accepted) onFailure()
                     }
                 }
                 pending[k] = job
@@ -79,6 +82,12 @@ class TranslationCoordinator(
         }
         return launched
     }
+
+    fun isPending(text: String, spec: SourceSpec, target: Lang) =
+        synchronized(lock) { key(text, spec, target) in pending }
+
+    fun hasFailed(text: String, spec: SourceSpec, target: Lang) =
+        synchronized(lock) { key(text, spec, target) in failedAt }
 
     fun pendingCount(): Int = synchronized(lock) { pending.size }
 

@@ -36,7 +36,7 @@ class NodeFlattener(private val maxNodes: Int = 700, private val maxDepth: Int =
         val sensitive = editable || password
         out += RawNode(
             className = className,
-            text = if (sensitive) null else node.text?.toString()?.take(MAX_TEXT),
+            text = if (sensitive) null else node.text?.toString(),
             contentDescription = if (sensitive) null else node.contentDescription?.toString()?.take(MAX_TEXT),
             bounds = Box(rect.left, rect.top, rect.right, rect.bottom),
             editable = editable,

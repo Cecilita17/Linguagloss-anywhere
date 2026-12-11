@@ -51,6 +51,7 @@ import com.linguagloss.anywhere.translation.GroqOptions
 import com.linguagloss.anywhere.translation.GroqBatch
 import com.linguagloss.anywhere.translation.GroqReport
 import com.linguagloss.anywhere.translation.GroqError
+import com.linguagloss.anywhere.translation.selectTranslation
 import com.linguagloss.anywhere.translation.GroqBatchCoordinator
 import com.linguagloss.anywhere.translation.LocalTranslationProvider
 import kotlinx.coroutines.CoroutineScope
@@ -141,6 +142,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             cache = SessionCache.cache,
             maxConcurrent = 2,
             onResult = { scheduleRender() },
+            onFailure = { scheduleRender() },
         )
         groq = GroqBatchCoordinator(scope, { messages, source, target, options, app ->
             if (settings.enabled && isTarget(app.packageName) && foregroundPackage() == app.packageName) {
@@ -168,7 +170,10 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             linguaApp.groqSettings.state.collect {
                 if (groqOptions != it) {
                     if (groqOptions.credentialRevision != it.credentialRevision || !it.enabled) groq.clear()
-                    else groq.cancelWork()
+                    else {
+                        groq.cancelWork()
+                        groq.resetFailures()
+                    }
                     coordinator.cancelPending()
                     groqOptions = it
                     clearOverlay()
@@ -264,6 +269,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             glossMemo.clear()
             if (this::popup.isInitialized) popup.dismiss()
             modelReady = null
+            ServiceStatus.clearMissing()
             refreshModelState(new)
             updateLexicon(new.target == Lang.CHINESE)
         }
@@ -636,8 +642,13 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private fun render() {
         val r = lastResult
         val s = settings
-        if (r == null || !foreground || !s.enabled || !r.isConversation || (!remoteActive && modelReady == false)) {
+        if (r == null || !foreground || !s.enabled || !r.isConversation) {
             hits = emptyList(); clearOverlay(); return
+        }
+        if (!remoteActive && modelReady == false) {
+            clearOverlay()
+            updateControls()
+            return
         }
         if (!s.showTranslated && !readerOpen) { hits = emptyList(); clearOverlay(); return }
 
@@ -725,9 +736,9 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         val s = settings
         val local = coordinator.lookup(text, s.sourceSpec, s.target)
         if (!remoteActive) return local
-        return groq.lookup(text, s.sourceSpec, s.target, groqOptions) ?: if (groqOptions.fallback) {
-            groq.failure(text, s.sourceSpec, s.target, groqOptions)?.let { local?.copy(fallbackReason = it.label) }
-        } else null
+        return selectTranslation(true, groqOptions.fallback, local,
+            groq.lookup(text, s.sourceSpec, s.target, groqOptions),
+            groq.failure(text, s.sourceSpec, s.target, groqOptions))
     }
 
     private fun updateControls() {
@@ -739,8 +750,9 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
         val error = if (remoteActive) messages.any {
             groq.failure(it.text, s.sourceSpec, s.target, groqOptions) != null &&
-                visibleTranslation(it.text) == null
-        } else modelReady == false || ServiceStatus.missingModels.value.isNotEmpty()
+                visibleTranslation(it.text) == null &&
+                (!groqOptions.fallback || !coordinator.isPending(it.text, s.sourceSpec, s.target))
+        } else modelReady == false || messages.any { coordinator.hasFailed(it.text, s.sourceSpec, s.target) }
         val fallback = drawnItems.any { it.fallback != null } || (drawnItems.isEmpty() &&
             messages.any { visibleTranslation(it.text)?.fallbackReason != null })
         val state = ButtonState.resolve(actual, fallback, error, s.showTranslated)
@@ -786,7 +798,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         override fun canRetryGroq() = remoteActive
         override fun retryGroq() {
             if (!remoteActive) return
-            groq.retryVisible(lastResult?.messages.orEmpty().map { it.text })
+            groq.retryVisible(lastResult?.messages.orEmpty().map { it.text }, settings.sourceSpec,
+                settings.target, groqOptions)
             clearOverlay()
             if (!settings.showTranslated) update { it.copy(showTranslated = true) }
             else { ensureTranslations(); scheduleRender() }
@@ -798,7 +811,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             val success = groq.latestSuccess
             val app = currentApp
             val used = lastResult?.messages.orEmpty().mapNotNull { visibleTranslation(it.text) }
-            val actual = used.map { it.model }.distinct().joinToString().ifEmpty { "Sin traducciones visibles" }
+            val actual = (drawnItems.map { it.model }.ifEmpty { used.map { it.model } }).distinct()
+                .joinToString().ifEmpty { "Sin traducciones visibles" }
             val reasons = used.mapNotNull { it.fallbackReason }.distinct().joinToString().ifEmpty { "Sin respaldo visible" }
             val date = java.text.DateFormat.getDateTimeInstance()
             val configured = if (groqOptions.enabled) groqOptions.model.id +

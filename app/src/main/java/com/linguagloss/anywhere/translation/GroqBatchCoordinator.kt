@@ -47,7 +47,7 @@ internal class GroqBatchCoordinator(
         private set
     var translatedCount = 0L
         private set
-    private var excludedTexts = emptySet<String>()
+    private var excludedTexts = emptyMap<String, GroqError>()
 
     private fun key(text: String, source: SourceSpec, target: Lang, options: GroqOptions) =
         Key(source, target, options.model, options.context,
@@ -57,19 +57,29 @@ internal class GroqBatchCoordinator(
         cache[key(text, source, target, options)]
 
     fun failure(text: String, source: SourceSpec, target: Lang, options: GroqOptions): GroqError? =
-        if (text in excludedTexts) GroqError.PRIVATE else failures[key(text, source, target, options)]?.reason
+        excludedTexts[text] ?: failures[key(text, source, target, options)]?.reason
 
-    fun retryVisible(texts: Collection<String>) {
+    fun retryVisible(texts: Collection<String>, source: SourceSpec, target: Lang, options: GroqOptions) {
         cancelWork()
-        cache.keys.removeAll { it.message.text in texts }
-        failures.keys.removeAll { it.message.text in texts }
+        for (text in texts) {
+            val key = key(text, source, target, options)
+            cache.remove(key)
+            failures.remove(key)
+        }
     }
+
+    fun resetFailures() = failures.clear()
 
     fun submit(messages: List<ChatMessage>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp) {
         val texts = messages.map { it.text }
-        val eligible = messages.map { it.hasDirectText && TextClassifier.isTranslatable(it.text) && isShareable(it.text) }
-        val excluded = texts.filterIndexed { index, _ -> !eligible[index] }
-        excludedTexts = excluded.toSet()
+        val eligible = messages.map {
+            it.hasDirectText && it.text.length <= GroqProtocol.MAX_INPUT &&
+                TextClassifier.isTranslatable(it.text) && isShareable(it.text)
+        }
+        val excluded = texts.filterIndexed { index, text -> !eligible[index] && TextClassifier.isTranslatable(text) }
+        excludedTexts = excluded.associateWith {
+            if (it.length > GroqProtocol.MAX_INPUT) GroqError.TOO_LONG else GroqError.PRIVATE
+        }
         if (options.fallback && excluded.isNotEmpty()) fallback(excluded)
         val keys = texts.mapIndexedNotNull { index, text ->
             if (!eligible[index]) return@mapIndexedNotNull null
@@ -100,7 +110,10 @@ internal class GroqBatchCoordinator(
                 var chars = 0
                 val candidates = missing.filter { it !in unavailable }
                 val batch = if ((candidates.firstOrNull()?.message?.text?.length ?: 0) > 1000) candidates.take(1)
-                    else candidates.take(6).takeWhile { chars += it.message.text.length; chars <= 1500 }
+                    else candidates.take(6).takeWhile {
+                        chars += it.message.text.length
+                        it.message.text.length <= 1000 && chars <= 1500
+                    }
                 if (batch.isEmpty()) break
                 pending = batch.toSet()
                 val result = try {
@@ -145,7 +158,7 @@ internal class GroqBatchCoordinator(
         job?.cancel()
         pending = emptySet()
         visible = emptyList()
-        excludedTexts = emptySet()
+        excludedTexts = emptyMap()
     }
 
     fun reset() {
