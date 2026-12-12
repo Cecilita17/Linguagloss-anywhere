@@ -71,7 +71,8 @@ class TranslationCoordinator(
                                 pending.remove(k)
                                 cache.put(k, result)
                                 if (cached == null) completed++
-                                failedAt.remove(k)
+                                if (wantSpanish && !result.spanishDone) failedAt[k] = clock()
+                                else failedAt.remove(k)
                                 accepted = true
                             }
                         }

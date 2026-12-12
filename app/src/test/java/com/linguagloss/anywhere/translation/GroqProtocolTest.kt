@@ -93,6 +93,15 @@ class GroqProtocolTest {
         assertEquals("哈哈", result.translations[0]?.target)
     }
 
+    @Test fun absentSpanishKeepsThePrimaryButDoesNotMarkItComplete() {
+        val raw = """{"results":[{"id":0,"source":"en","target":"我明白了。","spanish":""}]}"""
+        val messages = listOf(GroqMessage("I understand.", emptyList()))
+        val translated = GroqProtocol.parse(response(raw), messages, Lang.CHINESE, report).translations.getValue(0)
+        assertEquals("我明白了。", translated.target)
+        assertNull(translated.spanish)
+        assertFalse(translated.spanishDone)
+    }
+
     @Test fun mapsHttpFailures() {
         assertEquals(GroqError.AUTH, GroqProtocol.error(401))
         assertEquals(GroqError.FORBIDDEN, GroqProtocol.error(403))

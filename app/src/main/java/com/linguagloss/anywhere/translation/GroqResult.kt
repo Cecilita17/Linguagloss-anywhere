@@ -94,9 +94,13 @@ internal object GroqProtocol {
             val output = if (detected == target) original else translated
             if (copiedMandarinShorthand && !com.linguagloss.anywhere.core.PinyinConverter.containsHan(output)) continue
             if (output.isBlank()) continue
-            out[id] = Translated(output,
-                if (lang == Lang.SPANISH) original else if (target == Lang.SPANISH) output else spanish,
-                detected, spanishDone = true,
+            val spanishLayer = when {
+                lang == Lang.SPANISH -> original
+                target == Lang.SPANISH -> output
+                else -> spanish
+            }
+            out[id] = Translated(output, spanishLayer,
+                detected, spanishDone = spanishLayer != null,
                 model = report.model.id)
         }
         return GroqBatch(out, if (out.size == messages.size) report else report.copy(

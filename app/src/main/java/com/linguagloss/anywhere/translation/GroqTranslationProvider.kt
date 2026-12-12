@@ -50,7 +50,11 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
         val first = translated.first()
         val joined = first.copy(
             target = if (translated.all { it.detected == target }) original.text else GroqProtocol.join(parts, translated.map { it.target }, target),
-            spanish = if (translated.all { it.detected == Lang.SPANISH }) original.text else GroqProtocol.join(parts, translated.map { it.spanish.orEmpty() }, Lang.SPANISH),
+            spanish = if (translated.all { it.detected == Lang.SPANISH }) original.text
+                else if (translated.all { !it.spanish.isNullOrBlank() }) {
+                    GroqProtocol.join(parts, translated.map { checkNotNull(it.spanish) }, Lang.SPANISH)
+                } else null,
+            spanishDone = translated.all { it.spanishDone },
         )
         GroqBatch(mapOf(0 to joined), totals)
     }
@@ -84,6 +88,8 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
             "Siempre pude contar con vos" → "我一直都可以依靠你。"
             If already in the target language, copy the text verbatim. Supply a natural Spanish rendering
             for the learner, copying the original verbatim if it is already Spanish.
+            Each result must contain a complete, non-empty Spanish rendering in its spanish field,
+            including for English, multilingual or uncertain input.
             Return exactly one result for every input id. Use a two-letter source language code or "und" when uncertain.
         """.trimIndent()
         val limit = minOf(8192, 2048 + messages.sumOf { it.text.length * 4 })

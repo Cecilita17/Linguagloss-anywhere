@@ -18,7 +18,8 @@ class TranslationPipeline(
         val original = text.trim()
         if (previous != null && previous.detected != null) {
             // Solo falta la capa en español: no se repite la traducción principal.
-            return previous.copy(spanish = spanishLayer(original, previous.detected, target, wantSpanish), spanishDone = wantSpanish)
+            val spanish = spanishLayer(original, previous.detected, target, wantSpanish)
+            return previous.copy(spanish = spanish, spanishDone = target == Lang.SPANISH || !spanish.isNullOrBlank())
         }
         val untouched = Translated(original, null, null, spanishDone = true)
         if (!TextClassifier.isTranslatable(original)) return untouched
@@ -37,7 +38,8 @@ class TranslationPipeline(
         }
         // Un mensaje ya escrito en el idioma de aprendizaje siempre lleva su traducción al español.
         val wantEs = wantSpanish || sameLanguage
-        return Translated(translated, spanishLayer(original, source, target, wantEs), source, spanishDone = wantEs)
+        val spanish = spanishLayer(original, source, target, wantEs)
+        return Translated(translated, spanish, source, spanishDone = target == Lang.SPANISH || !spanish.isNullOrBlank())
     }
 
     private suspend fun resolveSource(text: String, spec: SourceSpec): DetectionOutcome {

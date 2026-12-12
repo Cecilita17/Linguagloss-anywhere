@@ -117,5 +117,36 @@ class GroqBatchCoordinatorTest {
         assertTrue(local.isEmpty())
     }
 
+    @Test fun fillsSpanishOnlyForPreviouslyCachedIncompleteResults() = runBlocking {
+        val targets = mutableListOf<Lang>()
+        val seenSpanish = CompletableDeferred<Unit>()
+        val input = message("That sounds good")
+        val another = message("I'll call you later")
+        lateinit var queue: GroqBatchCoordinator
+        queue = GroqBatchCoordinator(this, { batch, _, requested, o, _ ->
+            targets += requested
+            if (requested == Lang.SPANISH) assertEquals(listOf(input.text), batch.map { it.text })
+            val results = batch.mapIndexed { index, item ->
+                val translation = when {
+                    requested == Lang.SPANISH -> Translated("Suena bien", "Suena bien", Lang.ENGLISH, true, o.model.id)
+                    item.text == input.text -> Translated("听起来不错", null, Lang.ENGLISH, true, o.model.id)
+                    else -> Translated("我晚点给你打电话", "Te llamo más tarde", Lang.ENGLISH, true, o.model.id)
+                }
+                index to translation
+            }.toMap()
+            GroqBatch(results, GroqReport(o.model))
+        }, {
+            if (queue.lookup(input.text, source, Lang.CHINESE, options)?.spanish != null) seenSpanish.complete(Unit)
+        }, {})
+        val messages = listOf(input, another)
+        queue.submit(messages, source, Lang.CHINESE, options, ChatApp.WHATSAPP)
+        delay(80)
+        queue.submit(messages, source, Lang.CHINESE, options, ChatApp.WHATSAPP, wantSpanish = true)
+        withTimeout(2_000) { seenSpanish.await() }
+        assertEquals(listOf(Lang.CHINESE, Lang.SPANISH), targets)
+        assertEquals("听起来不错", queue.lookup(input.text, source, Lang.CHINESE, options)?.target)
+        assertEquals("Suena bien", queue.lookup(input.text, source, Lang.CHINESE, options)?.spanish)
+    }
+
     private fun message(text: String) = ChatMessage(text, Box(1, 20, 200, 50), Side.RECEIVED)
 }

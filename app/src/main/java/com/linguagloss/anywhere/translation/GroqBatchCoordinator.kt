@@ -34,6 +34,8 @@ internal class GroqBatchCoordinator(
     }
 
     private val cache = LruMap<CacheAddress, Translated>(400)
+    private val spanishAttempts = LruMap<CacheAddress, Boolean>(400)
+    private var wantsSpanish = false
     private val failures = LruMap<Key, Failure>(400)
     // Freeze the first verified nearby context for a text in this conversation. Scrolling
     // changes which neighbors can be read, so selecting them again would invalidate the key.
@@ -79,6 +81,7 @@ internal class GroqBatchCoordinator(
         for (text in texts) {
             val key = key(text, source, target, options)
             cache.remove(address(key))
+            spanishAttempts.remove(address(key))
             failures.remove(key)
             forced.add(key)
         }
@@ -98,7 +101,11 @@ internal class GroqBatchCoordinator(
 
     fun resetFailures() = failures.clear()
 
-    fun submit(messages: List<ChatMessage>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp) {
+    fun submit(messages: List<ChatMessage>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp,
+        wantSpanish: Boolean = false,
+    ) {
+        val demandChanged = wantsSpanish != wantSpanish
+        wantsSpanish = wantSpanish
         cacheApp = app.packageName
         val texts = messages.map { it.text }
         val eligible = messages.map {
@@ -125,10 +132,10 @@ internal class GroqBatchCoordinator(
         duplicates += keys.count { it in pending }
         val changed = keys.toSet() != visible.toSet()
         visible = keys
-        if (!changed) return
-        hydrate?.cancel()
+        if (!changed && !demandChanged) return
+        if (changed) hydrate?.cancel()
         val disk = storage
-        if (disk?.enabled == true) {
+        if (changed && disk?.enabled == true) {
             val addresses = keys.filter { cache[address(it)] == null && it !in forced }.associateWith(::address)
             hydrate = scope.launch {
                 val restored = withContext(Dispatchers.IO) { disk.readAll(addresses.values.toList()) }
@@ -157,28 +164,34 @@ internal class GroqBatchCoordinator(
                     failures.get(it)?.let { failure -> failure.attempts >= 2 || now - failure.at < 30_000 } == true
                 }
                 if (options.fallback && unavailable.isNotEmpty()) fallback(unavailable.map { it.message.text })
-                var chars = 0
-                val candidates = missing.filter { it !in unavailable }
-                val batch = if ((candidates.firstOrNull()?.message?.text?.length ?: 0) > 1000) candidates.take(1)
-                    else candidates.take(6).takeWhile {
-                        chars += it.message.text.length
-                        it.message.text.length <= 1000 && chars <= 1500
+                val batch = boundedBatch(missing.filter { it !in unavailable })
+                if (batch.isEmpty()) {
+                    if (!wantsSpanish || target == Lang.SPANISH) break
+                    val incomplete = boundedBatch(visible.filter { key ->
+                        val address = address(key)
+                        val cached = cache[address]
+                        cached != null && cached.spanish.isNullOrBlank() && spanishAttempts[address] != true
+                    })
+                    if (incomplete.isEmpty()) break
+                    val revision = disk?.revision
+                    incomplete.forEach { spanishAttempts.put(address(it), true) }
+                    val result = requestBatch(incomplete, source, Lang.SPANISH, options, app)
+                    for ((index, key) in incomplete.withIndex()) {
+                        val address = address(key)
+                        val originalResult = cache[address] ?: continue
+                        val spanish = result.translations[index]?.target?.takeIf { it.isNotBlank() } ?: continue
+                        val complete = originalResult.copy(spanish = spanish, spanishDone = true)
+                        cache.put(address, complete)
+                        persist(disk, revision, key, complete)
                     }
-                if (batch.isEmpty()) break
+                    onResult()
+                    if (result.report.error != null) break
+                    continue
+                }
                 pending = batch.toSet()
                 val revision = disk?.revision
-                val result = try {
-                    requests++
-                    translate(batch.map { it.message }, source, target, options, app)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    GroqBatch(report = GroqReport(options.model, GroqError.NETWORK))
-                }
+                val result = requestBatch(batch, source, target, options, app)
                 pending = emptySet()
-                latest = result.report
-                if (result.translations.isNotEmpty()) latestSuccess = result.report
-                if (result.report.error != null) latestError = result.report
                 batch.forEachIndexed { index, key ->
                     val translated = result.translations[index]
                     if (translated != null) {
@@ -186,10 +199,7 @@ internal class GroqBatchCoordinator(
                         translatedCount++
                         failures.remove(key)
                         forced.remove(key)
-                        if (disk != null && revision != null && disk.enabled) {
-                            val estimate = (result.report.costMicros / batch.size).coerceAtLeast(0)
-                            scope.launch(Dispatchers.IO) { disk.write(address(key), translated.cacheJson(estimate, key.message.text), revision) }
-                        }
+                        persist(disk, revision, key, translated, (result.report.costMicros / batch.size).coerceAtLeast(0))
                     } else {
                         failures.put(key, Failure((failures.get(key)?.attempts ?: 0) + 1, clock(), result.report.error ?: GroqError.INVALID))
                     }
@@ -206,6 +216,39 @@ internal class GroqBatchCoordinator(
                     break
                 }
             }
+        }
+    }
+
+    private fun boundedBatch(candidates: List<Key>): List<Key> {
+        if ((candidates.firstOrNull()?.message?.text?.length ?: 0) > 1000) return candidates.take(1)
+        var chars = 0
+        return candidates.take(6).takeWhile {
+            chars += it.message.text.length
+            it.message.text.length <= 1000 && chars <= 1500
+        }
+    }
+
+    private suspend fun requestBatch(
+        batch: List<Key>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp,
+    ): GroqBatch {
+        val result = try {
+            requests++
+            translate(batch.map { it.message }, source, target, options, app)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            GroqBatch(report = GroqReport(options.model, GroqError.NETWORK))
+        }
+        latest = result.report
+        if (result.translations.isNotEmpty()) latestSuccess = result.report
+        if (result.report.error != null) latestError = result.report
+        return result
+    }
+
+    private suspend fun persist(disk: TranslationBacking?, revision: Long?, key: Key, result: Translated, estimate: Long = 0) {
+        if (disk == null || revision == null || !disk.enabled) return
+        withContext(Dispatchers.IO) {
+            disk.write(address(key), result.cacheJson(estimate, key.message.text), revision)
         }
     }
 
@@ -227,6 +270,7 @@ internal class GroqBatchCoordinator(
         reset()
         contexts.clear()
         failures.clear()
+        spanishAttempts.clear()
         cache.clear()
     }
 

@@ -771,7 +771,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
         localVisible = texts.toSet()
         if (remoteActive && app != null) {
-            groq.submit(r.messages, s.sourceSpec, s.target, groqOptions, app)
+            groq.submit(r.messages, s.sourceSpec, s.target, groqOptions, app, wantSpanish = s.showSpanish || readerOpen)
         } else submitLocal(texts)
     }
 
@@ -809,7 +809,10 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 if (value == null || value.model != "ML Kit") {
                     localDiskMisses.put(key, true)
                     misses += key.text
-                } else if (!SessionCache.cache.contains(key)) SessionCache.cache.put(key, value)
+                } else {
+                    if (!SessionCache.cache.contains(key)) SessionCache.cache.put(key, value)
+                    if (wantSpanish && !value.spanishDone) misses += key.text
+                }
             }
             if (foreground && settings.sourceSpec == s.sourceSpec && settings.target == s.target) {
                 val visible = lastResult?.messages.orEmpty().mapTo(HashSet()) { it.text }

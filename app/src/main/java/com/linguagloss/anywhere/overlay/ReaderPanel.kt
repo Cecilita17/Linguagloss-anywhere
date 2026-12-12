@@ -169,6 +169,12 @@ class ReaderPanel(
             }
             messageViews += card
             bubble.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            if (entry.spanishMissing) bubble.addView(TextView(context).apply {
+                text = "Español aún no disponible"
+                setTextColor(palette.dimText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setPadding(dp(11f), 0, dp(11f), dp(6f))
+            })
             entry.timestamp?.let { timestamp ->
                 bubble.addView(TextView(context).apply {
                     text = timestamp
