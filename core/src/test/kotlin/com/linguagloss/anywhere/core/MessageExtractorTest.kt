@@ -90,6 +90,28 @@ class MessageExtractorTest {
         assertEquals(listOf("Primero", "Segundo"), r.messages.map { it.text })
     }
 
+    @Test fun closeIndentedBubblesWithDifferentRowsAreNotAQuote() {
+        val a = node("Después jugás, lol", Box(430, 400, 910, 450)).copy(rowId = 1)
+        val b = node("Relleno de frutilla", Box(386, 479, 910, 529)).copy(rowId = 2)
+        val r = Fx.extractor().extract(conversation(listOf(a, b)))
+        assertEquals(listOf(a.text, b.text), r.messages.map { it.text })
+    }
+
+    @Test fun timestampProtectsShortTextBeforeAnotherBubble() {
+        val a = node("Lol", Box(60, 400, 128, 440))
+        val time = node("15:42", Box(135, 421, 230, 449))
+        val b = node("¿Me abrís, pls?", Box(60, 451, 360, 491))
+        val r = Fx.extractor().extract(conversation(listOf(a, time, b)))
+        assertEquals(listOf(a.text, b.text), r.messages.map { it.text })
+    }
+
+    @Test fun wideTextWithTrailingTimestampIsNotASeparator() {
+        val body = node("Could you open the door pls", Box(99, 400, 995, 456))
+        val time = node("15:41", Box(997, 421, 1065, 449))
+        val r = Fx.extractor().extract(conversation(listOf(body, time)))
+        assertEquals(body.text, r.messages.single().text)
+    }
+
     @Test fun centeredSystemNoticeSkipped() {
         val r = Fx.extractor().extract(conversation(
             listOf(node("Los mensajes están cifrados de extremo a extremo", Box(140, 400, 940, 520))),

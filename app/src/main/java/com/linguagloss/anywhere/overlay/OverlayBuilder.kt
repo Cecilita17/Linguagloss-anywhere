@@ -101,7 +101,11 @@ class OverlayBuilder(context: Context, source: UnitSource) {
                 continue
             }
             val plan = planner.plan(relative, layers, baseSize, minAbsoluteSizePx = 11f * metrics.density,
-                preferSpanish = sameLanguage) ?: continue
+                preferSpanish = sameLanguage)
+            if (plan == null) {
+                hasMore = true
+                continue
+            }
             val blocks = LayerBlocks.build(plan.layers, plan.sizePx, plan.textBox.width, plan.maxLines, palette, measurer)
             val hits = LayerBlocks.hits(blocks, plan.textBox.left, plan.textBox.top, plan.gapPx, t.spanish, "m$index")
                 .filter { h -> plan.clipOut.none { it.intersects(h.box) } && plan.textBox.intersects(h.box) }

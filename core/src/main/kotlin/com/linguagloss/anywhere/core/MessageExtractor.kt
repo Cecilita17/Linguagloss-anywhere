@@ -49,7 +49,7 @@ class MessageExtractor(
         stats = stats.copy(listFound = list != null)
         if (region.isEmpty) return ExtractionResult(false, emptyList(), null, usedFallback, stats)
 
-        val times = ArrayList<Box>()
+        val times = ArrayList<RawNode>()
         val smallIcons = ArrayList<Box>()
         val candidates = ArrayList<RawNode>()
 
@@ -64,7 +64,7 @@ class MessageExtractor(
                 ) smallIcons += b
                 continue
             }
-            if (TextClassifier.isTimeLike(text)) { times += b; continue }
+            if (TextClassifier.isTimeLike(text)) { times += n; continue }
             if (isInteractiveWidget(n)) continue
             if (!TextClassifier.isTranslatable(text)) continue
             // El nodo debe estar sustancialmente dentro de la región (no en la barra superior).
@@ -78,11 +78,24 @@ class MessageExtractor(
         val headerGap = dp(6f)
         val leftTol = dp(4f)
         val drop = HashSet<RawNode>()
+        // Adjacent bubbles often have nearly aligned text. Use the scroll-list
+        // hierarchy when it is available, and use a nearby timestamp as extra
+        // evidence of a separate bubble in a flattened tree.
+        fun hasOwnTime(node: RawNode): Boolean = times.any { time ->
+            val b = node.bounds
+            val t = time.bounds
+            (node.rowId == null || time.rowId == null || node.rowId == time.rowId) &&
+                t.centerY in b.top..(b.bottom + dp(2f)) && t.left >= b.centerX &&
+                t.left <= b.right + dp(24f)
+        }
+        fun couldShareBubble(first: RawNode, second: RawNode): Boolean =
+            (first.rowId == null || second.rowId == null || first.rowId == second.rowId) &&
+                !hasOwnTime(first)
         for (i in 0 until sorted.size - 1) {
             val c = sorted[i].bounds
             val nxt = sorted[i + 1].bounds
             val gap = nxt.top - c.bottom
-            if (gap in -dp(2f)..headerGap && abs(nxt.left - c.left) <= leftTol &&
+            if (couldShareBubble(sorted[i], sorted[i + 1]) && gap in -dp(2f)..headerGap && abs(nxt.left - c.left) <= leftTol &&
                 c.height <= dp(30f)
             ) drop += sorted[i]
         }
@@ -97,7 +110,7 @@ class MessageExtractor(
             val nxt = sorted[i + 1].bounds
             val gap = nxt.top - c.bottom
             val indent = c.left - nxt.left
-            if (gap in -dp(2f)..quoteGapMax && indent in indentMin..indentMax) {
+            if (couldShareBubble(sorted[i], sorted[i + 1]) && gap in -dp(2f)..quoteGapMax && indent in indentMin..indentMax) {
                 val s1 = sideOf(c, region)
                 if (s1 != null && s1 == sideOf(nxt, region)) drop += sorted[i]
             }
@@ -112,10 +125,12 @@ class MessageExtractor(
             if (kept.any { it.text?.trim() == n.text?.trim() && overlapRatio(it.bounds, n.bounds) > 0.8f }) continue
             kept += n
             val b = n.bounds
-            val side = sideOf(b, region) ?: continue
+            val side = sideOf(b, region) ?: if (hasOwnTime(n)) {
+                if (b.centerX >= region.centerX) Side.SENT else Side.RECEIVED
+            } else continue
             val text = n.text!!.trim()
             if (!seen.add(b to text)) continue
-            val avoid = (times + smallIcons).filter { it.intersects(b) }
+            val avoid = (times.map { it.bounds } + smallIcons).filter { it.intersects(b) }
             messages += ChatMessage(text, b, side, avoid)
         }
 

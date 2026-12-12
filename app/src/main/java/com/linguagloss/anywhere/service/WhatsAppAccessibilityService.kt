@@ -668,7 +668,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                     // Slow layout work can finish after the next scroll event. Commit only blocks
                     // whose source and relative geometry are still verified by the latest scan.
                     val updated = if (r == latest) built.items else reposition(drawnItems + built.items, latest)
-                    hasMore = updated.any { it.plan.hasMore }
+                    hasMore = if (r == latest) built.hasMore else updated.any { it.plan.hasMore }
                     if (updated.isNotEmpty() && drawnItems.none { old ->
                             updated.any { it.blocks === old.blocks }
                         }) fullReplacements++

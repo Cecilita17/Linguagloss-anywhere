@@ -10,6 +10,8 @@ data class RawNode(
     val scrollable: Boolean = false,
     val clickable: Boolean = false,
     val password: Boolean = false,
+    /** Temporary identity of the branch directly below a scrollable node. */
+    val rowId: Int? = null,
 )
 
 enum class Side { SENT, RECEIVED }

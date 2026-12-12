@@ -79,6 +79,20 @@ class GroqProtocolTest {
         assertEquals(GroqError.RATE, result.report.error)
     }
 
+    @Test fun copiedShorthandWithoutMandarinStaysPendingForRetry() {
+        for (text in listOf("Lol", "Open the door pls", "jajaja")) {
+            val content = JSONObject().put("results", JSONArray().put(JSONObject()
+                .put("id", 0).put("source", "zh").put("spanish", "").put("target", text))).toString()
+            val messages = listOf(GroqMessage(text, emptyList()))
+            val result = GroqProtocol.parse(response(content), messages, Lang.CHINESE, report)
+            assertEquals(GroqError.INVALID, result.report.error)
+            assertTrue(result.translations.isEmpty())
+        }
+        val content = """{"results":[{"id":0,"source":"zh","target":"哈哈","spanish":"jaja"}]}"""
+        val result = GroqProtocol.parse(response(content), listOf(GroqMessage("Loll", emptyList())), Lang.CHINESE, report)
+        assertEquals("哈哈", result.translations[0]?.target)
+    }
+
     @Test fun mapsHttpFailures() {
         assertEquals(GroqError.AUTH, GroqProtocol.error(401))
         assertEquals(GroqError.FORBIDDEN, GroqProtocol.error(403))

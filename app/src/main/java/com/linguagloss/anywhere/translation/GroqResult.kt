@@ -51,8 +51,9 @@ internal fun selectTranslation(
 }
 
 internal object GroqProtocol {
-    const val PROMPT_VERSION = 3
+    const val PROMPT_VERSION = 4
     const val MAX_INPUT = 16_000
+    private val CHAT_SHORTHAND = Regex("""(?i)\b(?:lol+|pls|plz|wtf|lmk|jaja(?:ja)*)\b""")
     private val LANGUAGE_TAG = Regex("[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*")
 
     fun error(code: Int): GroqError? = when (code) {
@@ -86,11 +87,16 @@ internal object GroqProtocol {
                 else null
             val translated = (item.opt("target") as? String)?.trim().orEmpty()
             val spanish = (item.opt("spanish") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-            val output = if (lang == target) original else translated
+            val copiedMandarinShorthand = target == Lang.CHINESE &&
+                !com.linguagloss.anywhere.core.PinyinConverter.containsHan(original) &&
+                CHAT_SHORTHAND.containsMatchIn(original)
+            val detected = if (copiedMandarinShorthand && lang == target) null else lang
+            val output = if (detected == target) original else translated
+            if (copiedMandarinShorthand && !com.linguagloss.anywhere.core.PinyinConverter.containsHan(output)) continue
             if (output.isBlank()) continue
             out[id] = Translated(output,
                 if (lang == Lang.SPANISH) original else if (target == Lang.SPANISH) output else spanish,
-                lang, spanishDone = true,
+                detected, spanishDone = true,
                 model = report.model.id)
         }
         return GroqBatch(out, if (out.size == messages.size) report else report.copy(

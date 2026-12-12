@@ -18,11 +18,11 @@ class NodeFlattener(private val maxNodes: Int = 700, private val maxDepth: Int =
     fun flatten(root: AccessibilityNodeInfo): List<RawNode> {
         count = 0
         val out = ArrayList<RawNode>(256)
-        walk(root, 0, out)
+        walk(root, 0, out, null)
         return out
     }
 
-    private fun walk(node: AccessibilityNodeInfo, depth: Int, out: MutableList<RawNode>) {
+    private fun walk(node: AccessibilityNodeInfo, depth: Int, out: MutableList<RawNode>, rowId: Int?) {
         if (count >= maxNodes || depth > maxDepth) return
         count++
         if (!node.isVisibleToUser) return            // poda subárboles fuera de pantalla
@@ -43,13 +43,14 @@ class NodeFlattener(private val maxNodes: Int = 700, private val maxDepth: Int =
             scrollable = node.isScrollable,
             clickable = node.isClickable,
             password = password,
+            rowId = rowId,
         )
         if (sensitive) return                        // no se desciende a campos de escritura
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             try {
-                walk(child, depth + 1, out)
+                walk(child, depth + 1, out, if (node.isScrollable) count else rowId)
             } finally {
                 recycleCompat(child)
             }
