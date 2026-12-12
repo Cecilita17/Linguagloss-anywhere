@@ -839,6 +839,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 "Última traducción de Groq · " + (success?.let { date.format(java.util.Date(it.at)) } ?: "Sin respuesta válida"),
                 "Último error · " + (error?.let { "${it.error?.label}${it.http?.let { status -> " (HTTP $status)" }.orEmpty()}" }
                     ?: if (!remoteActive && modelReady == false) "Falta descargar un modelo local" else "Sin errores registrados"),
+                error?.detail?.let { "Detalle del último error · $it" }.orEmpty(),
                 "Respaldo · $reasons",
                 "Latencia de la última operación · ${report?.elapsedMs ?: 0} ms",
                 "Tokens de la última operación · ${report?.input ?: 0} entrada / ${report?.output ?: 0} salida",
@@ -846,7 +847,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                     String.format(java.util.Locale.US, "%.6f", (report?.costMicros ?: 0) / 1_000_000.0),
                 "Mensajes traducidos en esta sesión · Groq ${groq.translatedCount} / ML Kit ${coordinator.completedCount()}",
                 "Traducciones recuperadas de caché de Groq · ${groq.cacheHits}",
-            )
+            ).filter { it.isNotEmpty() }
         }
         override fun isDark(): Boolean = this@WhatsAppAccessibilityService.isDark()
 

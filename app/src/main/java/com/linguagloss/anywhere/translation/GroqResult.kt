@@ -28,6 +28,7 @@ internal data class GroqReport(
     val input: Long = 0,
     val output: Long = 0,
     val at: Long = System.currentTimeMillis(),
+    val detail: String? = null,
 ) {
     val costMicros get() = model.price(input, output)
 }
@@ -50,9 +51,9 @@ internal fun selectTranslation(
 }
 
 internal object GroqProtocol {
-    const val PROMPT_VERSION = 2
+    const val PROMPT_VERSION = 3
     const val MAX_INPUT = 16_000
-    private val ISO_LANGUAGE = Regex("[a-zA-Z]{2}")
+    private val LANGUAGE_TAG = Regex("[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*")
 
     fun error(code: Int): GroqError? = when (code) {
         in 200..299 -> null
@@ -67,10 +68,12 @@ internal object GroqProtocol {
         val choice = body?.optJSONArray("choices")?.optJSONObject(0)
         val stop = choice?.optString("finish_reason")
         if (stop == "length") return GroqBatch(report = report.copy(error = GroqError.TRUNCATED))
-        if (stop != "stop") return GroqBatch(report = report.copy(error = GroqError.INVALID))
+        if (stop != "stop") return GroqBatch(report = report.copy(error = GroqError.INVALID,
+            detail = "La respuesta no terminó normalmente"))
         val content = choice?.optJSONObject("message")?.optString("content").orEmpty()
         val results = runCatching { JSONObject(content).getJSONArray("results") }.getOrNull()
-            ?: return GroqBatch(report = report.copy(error = GroqError.INVALID))
+            ?: return GroqBatch(report = report.copy(error = GroqError.INVALID,
+                detail = "Falta la lista JSON de traducciones"))
         val out = mutableMapOf<Int, Translated>()
         val duplicate = mutableSetOf<Int>()
         for (i in 0 until results.length()) {
@@ -78,17 +81,48 @@ internal object GroqProtocol {
             val id = item.opt("id") as? Int ?: continue
             val original = messages.getOrNull(id)?.text ?: continue
             if (!duplicate.add(id)) { out.remove(id); continue }
-            val code = item.opt("source") as? String ?: continue
-            if (!code.matches(ISO_LANGUAGE)) continue
-            val lang = Lang.fromCode(code.lowercase())
-            val translated = item.opt("target") as? String ?: continue
-            val spanish = item.opt("spanish") as? String ?: continue
-            if (translated.isBlank() || spanish.isBlank()) continue
-            out[id] = Translated(if (lang == target) original else translated.trim(),
-                if (lang == Lang.SPANISH) original else spanish.trim(), lang, spanishDone = true,
+            val tag = (item.opt("source") as? String).orEmpty().trim().lowercase()
+            val lang = if (tag.matches(LANGUAGE_TAG)) Lang.fromCode(tag.substringBefore('-').substringBefore('_'))
+                else null
+            val translated = (item.opt("target") as? String)?.trim().orEmpty()
+            val spanish = (item.opt("spanish") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            val output = if (lang == target) original else translated
+            if (output.isBlank()) continue
+            out[id] = Translated(output,
+                if (lang == Lang.SPANISH) original else if (target == Lang.SPANISH) output else spanish,
+                lang, spanishDone = true,
                 model = report.model.id)
         }
-        return GroqBatch(out, report.copy(error = if (out.size == messages.size) null else GroqError.INVALID))
+        return GroqBatch(out, if (out.size == messages.size) report else report.copy(
+            error = GroqError.INVALID, detail = "${messages.size - out.size} de ${messages.size} mensajes sin resultado válido",
+        ))
+    }
+
+    suspend fun recover(
+        messages: List<GroqMessage>, send: suspend (List<GroqMessage>) -> GroqBatch,
+    ): GroqBatch {
+        val first = send(messages)
+        if (first.report.error !in setOf(GroqError.INVALID, GroqError.TRUNCATED)) return first
+        val missing = messages.indices.filterNot(first.translations::containsKey)
+        if (missing.isEmpty()) return first
+        val groups = if (missing.size == messages.size && missing.size > 1)
+            missing.chunked((missing.size + 1) / 2) else listOf(missing)
+        val results = first.translations.toMutableMap()
+        var report = first.report
+        for (group in groups) {
+            val retry = send(group.map(messages::get))
+            for ((id, translation) in retry.translations) group.getOrNull(id)?.let { results[it] = translation }
+            report = retry.report.copy(elapsedMs = report.elapsedMs + retry.report.elapsedMs,
+                input = report.input + retry.report.input, output = report.output + retry.report.output)
+            if (report.error != null && report.error !in setOf(GroqError.INVALID, GroqError.TRUNCATED)) break
+        }
+        return GroqBatch(results, when {
+            results.size == messages.size -> report.copy(error = null, detail = null)
+            report.error == null || report.error == GroqError.INVALID || report.error == GroqError.TRUNCATED ->
+                report.copy(error = report.error ?: GroqError.INVALID,
+                    detail = "${messages.size - results.size} de ${messages.size} mensajes pendientes tras reintentar")
+            else -> report
+        })
     }
 
     fun join(parts: List<String>, translations: List<String>, target: Lang): String = buildString {

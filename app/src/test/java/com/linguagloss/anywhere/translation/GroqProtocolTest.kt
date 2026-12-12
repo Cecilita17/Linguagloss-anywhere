@@ -40,6 +40,45 @@ class GroqProtocolTest {
         assertEquals(GroqError.INVALID, result.report.error)
     }
 
+    @Test fun optionalLanguageMetadataDoesNotDiscardUsableTarget() {
+        val content = """{"results":[{"id":0,"source":"es-AR","target":"我想了很多","spanish":""}]}"""
+        val result = GroqProtocol.parse(response(content), source, Lang.CHINESE, report)
+        assertNull(result.report.error)
+        assertEquals(source[0].text, result.translations[0]?.spanish)
+        val uncertain = content.replace("es-AR", "und")
+        assertEquals("我想了很多", GroqProtocol.parse(response(uncertain), source, Lang.CHINESE, report)
+            .translations[0]?.target)
+    }
+
+    @Test fun retriesOnlyMissingMessagesAndRemapsIds() = kotlinx.coroutines.runBlocking {
+        val messages = source + GroqMessage("¿Venís hoy?", emptyList())
+        val calls = mutableListOf<List<GroqMessage>>()
+        val result = GroqProtocol.recover(messages) { batch ->
+            calls += batch
+            val content = if (calls.size == 1) {
+                """{"results":[{"id":0,"source":"es","target":"我想了很多","spanish":""}]}"""
+            } else {
+                """{"results":[{"id":0,"source":"es","target":"你今天来吗？","spanish":""}]}"""
+            }
+            GroqProtocol.parse(response(content), batch, Lang.CHINESE, report.copy(output = 20))
+        }
+        assertEquals(listOf(messages, listOf(messages[1])), calls)
+        assertEquals("你今天来吗？", result.translations[1]?.target)
+        assertEquals(40L, result.report.output)
+        assertNull(result.report.error)
+    }
+
+    @Test fun completeInvalidBatchSplitsOnceWithoutRetryingHttpFailures() = kotlinx.coroutines.runBlocking {
+        val messages = source + source
+        val calls = mutableListOf<Int>()
+        val result = GroqProtocol.recover(messages) { batch ->
+            calls += batch.size
+            GroqBatch(report = report.copy(error = if (calls.size == 1) GroqError.INVALID else GroqError.RATE))
+        }
+        assertEquals(listOf(2, 1), calls)
+        assertEquals(GroqError.RATE, result.report.error)
+    }
+
     @Test fun mapsHttpFailures() {
         assertEquals(GroqError.AUTH, GroqProtocol.error(401))
         assertEquals(GroqError.FORBIDDEN, GroqProtocol.error(403))

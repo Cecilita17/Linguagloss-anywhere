@@ -33,16 +33,7 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
         }
         val parts = messages.singleOrNull()?.let { GroqProtocol.chunks(it.text) }
         if (parts == null || parts.size == 1) {
-            val initial = send(messages, source, target, options, app)
-            if (initial.report.error != GroqError.TRUNCATED || messages.size == 1) return@withLock initial
-            // Retry once in smaller batches to isolate oversized completions.
-            val midpoint = messages.size / 2
-            val first = send(messages.take(midpoint), source, target, options, app)
-            if (first.report.error in setOf(GroqError.AUTH, GroqError.FORBIDDEN, GroqError.RATE, GroqError.SERVER,
-                    GroqError.BUDGET, GroqError.NETWORK)) return@withLock first.copy(report = combine(initial.report, first.report))
-            val second = send(messages.drop(midpoint), source, target, options, app)
-            return@withLock GroqBatch(first.translations + second.translations.mapKeys { it.key + midpoint },
-                combine(initial.report, combine(first.report, second.report)).copy(error = first.report.error ?: second.report.error))
+            return@withLock GroqProtocol.recover(messages) { batch -> send(batch, source, target, options, app) }
         }
         val original = messages.single()
         val translated = mutableListOf<Translated>()
@@ -50,7 +41,9 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
         for ((index, part) in parts.withIndex()) {
             // A short tail of the preceding part belongs to this same message, not to chat history.
             val preceding = parts.getOrNull(index - 1)?.takeLast(160)
-            val result = send(listOf(GroqMessage(part, original.context, preceding)), source, target, options, app)
+            val result = GroqProtocol.recover(listOf(GroqMessage(part, original.context, preceding))) { batch ->
+                send(batch, source, target, options, app)
+            }
             totals = combine(totals, result.report)
             translated += result.translations[0] ?: return@withLock GroqBatch(report = totals)
         }
@@ -87,7 +80,7 @@ class GroqTranslationProvider(private val settings: GroqSettings) {
             "Siempre pude contar con vos" → "我一直都可以依靠你。"
             If already in the target language, copy the text verbatim. Supply a natural Spanish rendering
             for the learner, copying the original verbatim if it is already Spanish.
-            Return one result for each input id, with the dominant source language as an ISO 639-1 code.
+            Return exactly one result for every input id. Use a two-letter source language code or "und" when uncertain.
         """.trimIndent()
         val limit = minOf(8192, 2048 + messages.sumOf { it.text.length * 4 })
         val payload = JSONObject().put("model", options.model.id).put("reasoning_effort", "low")
