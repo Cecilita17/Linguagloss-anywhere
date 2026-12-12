@@ -35,7 +35,9 @@ class ViewportTracker {
                             ordered.getOrNull(1)?.let { other -> abs(other.bounds.top + shift - message.bounds.top) != distance } != false
                     }
                 }
-                candidates.size == next[key]?.size -> candidates.firstOrNull { it.trackingId !in used }
+                candidates.size == next[key]?.size -> candidates.firstOrNull {
+                    it.trackingId !in used && it.bounds.top == message.bounds.top
+                }
                 else -> null
             }
             val id = existing?.trackingId ?: nextId++

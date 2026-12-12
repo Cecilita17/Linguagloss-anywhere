@@ -184,14 +184,17 @@ internal class PersistentTranslations(context: Context) : TranslationBacking {
     }
 }
 
-internal fun Translated.cacheJson(estimatedMicros: Long = 0) = JSONObject()
-    .put("target", target).put("spanish", spanish ?: JSONObject.NULL)
+internal fun Translated.cacheJson(estimatedMicros: Long = 0, original: String? = null) = JSONObject()
+    .put("target", if (target == original) JSONObject.NULL else target)
+    .put("spanishOriginal", spanish != null && spanish == original)
+    .put("spanish", if (spanish == original) JSONObject.NULL else spanish ?: JSONObject.NULL)
     .put("source", detected?.code ?: JSONObject.NULL).put("spanishDone", spanishDone)
     .put("model", model).put("estimatedMicros", estimatedMicros)
 
-internal fun JSONObject.cachedTranslation(): Translated? = runCatching {
-    Translated(getString("target"), nullableString("spanish"), Lang.fromCode(nullableString("source")),
-        getBoolean("spanishDone"), getString("model"))
+internal fun JSONObject.cachedTranslation(original: String? = null): Translated? = runCatching {
+    val target = nullableString("target") ?: checkNotNull(original)
+    val spanish = if (optBoolean("spanishOriginal")) checkNotNull(original) else nullableString("spanish")
+    Translated(target, spanish, Lang.fromCode(nullableString("source")), getBoolean("spanishDone"), getString("model"))
 }.getOrNull()
 
 internal fun JSONObject.nullableString(name: String): String? = if (isNull(name)) null else getString(name)

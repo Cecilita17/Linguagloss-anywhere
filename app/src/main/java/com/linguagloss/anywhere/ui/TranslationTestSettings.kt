@@ -92,6 +92,6 @@ internal fun TranslationTestSettings(initial: Lang) {
             Text(model, style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
             Text(detail)
         }
-        OutlinedButton(onClick = { ServiceStatus.clearCaches() }) { Text("Limpiar caché de traducciones") }
+        OutlinedButton(onClick = { ServiceStatus.clearCaches() }) { Text("Limpiar caché en memoria") }
     }
 }

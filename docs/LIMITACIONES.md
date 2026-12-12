@@ -87,7 +87,7 @@
   no se muestra, no se envía ni se reutiliza. Hay un test que impide guardarla o usarla desde otro archivo. Si prefieres no concederlo, desactiva y reactiva el servicio tras quitar la capacidad (no hay interruptor en la app).
 - El servicio no declara `packageNames` para poder detectar cuándo salís de WhatsApp. Fuera de WhatsApp solo recibe eventos de cambio de ventana y
   lee el **nombre de paquete** de la ventana activa; nunca su contenido.
-- La caché de traducciones está solo en RAM (máx. 600 entradas) y se borra al desactivar el servicio. Los ajustes (idioma, tamaño, posición del botón) se guardan en DataStore; ningún texto de conversaciones.
+- La caché de traducciones usa RAM por defecto. La conservación cifrada opcional se describe en la sección 0.5.0. Los ajustes (idioma, tamaño, posición del botón) se guardan en DataStore; ningún texto de conversaciones.
 - El panel `≡` muestra en pantalla traducciones de mensajes visibles; no se almacenan.
 
 ## Plataforma
@@ -187,3 +187,73 @@ del motor. Confirmar con la API requiere una clave real y confirmar el
 resultado de esa solicitud. Los datos de la sesión 0.4.0 no permiten atribuir
 la calidad observada a un proveedor específico. La detección de mensajes largos
 sigue dependiendo del texto que expone la app de chat por accesibilidad.
+
+## Geometría y caché persistente (0.5.0)
+
+### Qué se encontró en el código
+
+La extracción y el dibujo usaban el mismo ejecutor de un hilo. Una maquetación
+que midiera pinyin y glosas retrasaba la siguiente lectura de posiciones. La
+reconciliación dependía de texto y forma, por lo que colapsaba copias idénticas
+y soltaba bloques cuando cambiaba la geometría. Un viewport sin textos en común
+se podía confundir con un cambio de conversación y cancelar solicitudes. Groq
+operaba por separado y no era un requisito para actualizar posiciones.
+
+La caché anterior vivía en RAM. Volver del inicio de Android no la borraba por
+sí mismo si el servicio seguía vivo, pero el proceso o servicio que reiniciaba
+perdía las entradas. También se descartaba el contexto elegido al salir de una
+conversación, y una nueva selección de vecinos podía cambiar la clave del
+mismo texto. El código previo ya deduplicaba los lotes concurrentes.
+
+### Qué cambió
+
+- La captura y reconciliación tienen un ejecutor independiente del dibujo y de la
+  preparación lingüística. Los mensajes tienen identidades temporales por
+  contenido, lado, hora cuando se expone y orden/desplazamiento para duplicados.
+  Los bloques existentes se recolocan en una actualización del Canvas.
+- Un delta vertical reciente y con origen en la lista visible permite una
+  colocación provisional. Una lectura del árbol verifica esa posición; se
+  descartan lecturas atravesadas por eventos de scroll. Si la verificación
+  tarda, se ocultan los bloques cuya ubicación depende de esa lectura.
+  La capa queda recortada al chat y excluye las imágenes y controles que se
+  identifican geométricamente. Eso no equivale a conocer todos los píxeles
+  ni todas las capas que muestran WhatsApp y WeChat.
+- El diagnóstico flotante muestra duración de lectura, colocación y
+  renderizado, edad de coordenadas, eliminaciones, ocultamientos,
+  reemplazos completos, lotes y resultados descartados.
+- Con consentimiento explícito, la RAM se complementa con SQLite local.
+  Los índices usan HMAC y cada valor usa AES-GCM con claves distintas
+  de Android Keystore. La base se excluye de copias y transferencias.
+  La lectura de traducciones visibles se agrupa fuera del hilo principal.
+  Se conservan resultados de cada modelo, segmentación china, pinyin,
+  traducción interlineal, glosas y definiciones consultadas. Los textos
+  usados como claves se autentican mediante HMAC; si una capa coincide
+  exactamente con el original se puede reconstruir desde el mensaje visible.
+- El contexto opcional usa como referencia la primera traducción válida de
+  un mismo texto y configuración en cada app. Esto evita nuevas solicitudes
+  por cambios de vecinos visibles; presenta el compromiso de que un texto
+  ambiguo puede heredar su primera interpretación en otro chat de esa app.
+  El reintento explícito permite actualizarla. Los modos con y sin contexto,
+  los modelos, el prompt y los resultados locales tienen claves separadas.
+- En Ajustes se eligen el plazo y el límite de datos cifrados por separado.
+  «Indefinidamente» deshabilita la caducidad por fecha. Si se configura un
+  límite de espacio puede haber expulsión por tamaño. Desactivar la lectura
+  no borra entradas ya guardadas. El borrado explícito requiere confirmación
+  y conserva la clave de Groq, las preferencias y los modelos.
+
+### Límites y validación
+
+AccessibilityService entrega snapshots y eventos asincrónicos. Los deltas
+pueden faltar, llegar tarde o corresponder a otra vista. Si no hay geometría
+fiable puede verse el original transitoriamente. No existe sincronización
+directa con los fotogramas internos de las apps de chat. El ahorro de Groq
+se estima por mensaje recuperado; un lote puede agrupar varios mensajes.
+El tamaño mostrado mide los valores cifrados, sin contar páginas e índices SQLite.
+
+Las pruebas automatizadas abarcan movimiento con cambios de dirección,
+duplicados, altas de mensajes, recorte y recuperaciones simuladas con el
+proveedor retrasado entre 2 y 10 segundos. La prueba de diez mensajes
+recrea el coordinador y usa un almacén de prueba para comprobar cero lotes
+nuevos al volver. La supervivencia a un reinicio real del dispositivo,
+Android Keystore en ese modelo y la alineación durante scroll en WhatsApp
+o WeChat de producción requieren pruebas físicas.

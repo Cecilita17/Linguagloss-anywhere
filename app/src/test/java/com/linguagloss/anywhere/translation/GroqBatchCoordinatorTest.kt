@@ -82,7 +82,7 @@ class GroqBatchCoordinatorTest {
         val noContext = options.copy(context = false)
         assertEquals(null, queue.lookup(text.text, source, target, alternate))
         assertEquals(null, queue.lookup(text.text, source, target, noContext))
-        queue.submit(listOf(text), source, target, alternate, ChatApp.WECHAT)
+        queue.submit(listOf(text), source, target, alternate, ChatApp.WHATSAPP)
         withTimeout(2_000) { results.receive() }
         assertEquals(options.model.id, queue.lookup(text.text, source, target, options)?.model)
         assertEquals(alternate.model.id, queue.lookup(text.text, source, target, alternate)?.model)

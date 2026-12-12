@@ -142,4 +142,4 @@ desplazamiento rápido, funcionamiento sin modelo/offline, activación/desactiva
 ## Privacidad
 
 ML Kit procesa el texto en el dispositivo. Groq procesa externamente el texto visible de las apps que autorices.
-La clave personal está cifrada. La app no registra contenido ni incorpora analítica, y la caché de conversaciones vive en RAM. Para igualar el color de las burbujas se toma una captura puntual que se descarta al instante (ver `docs/LIMITACIONES.md`). Detalles y matices (p. ej. telemetría propia de ML Kit) en [`docs/LIMITACIONES.md`](docs/LIMITACIONES.md).
+La clave personal está cifrada. La app no registra contenido ni incorpora analítica, y la caché vive en RAM por defecto, con almacenamiento cifrado local opcional. Para igualar el color de las burbujas se toma una captura puntual que se descarta al instante (ver `docs/LIMITACIONES.md`). Detalles y matices (p. ej. telemetría propia de ML Kit) en [`docs/LIMITACIONES.md`](docs/LIMITACIONES.md).

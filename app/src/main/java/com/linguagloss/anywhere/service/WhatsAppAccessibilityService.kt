@@ -14,7 +14,6 @@ import com.linguagloss.anywhere.core.Box
 import com.linguagloss.anywhere.core.ChatAdapters
 import com.linguagloss.anywhere.core.ChatApp
 import com.linguagloss.anywhere.core.ChatAppAdapter
-import com.linguagloss.anywhere.core.ConversationChange
 import com.linguagloss.anywhere.core.ExtractionResult
 import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.PinyinConverter
@@ -94,6 +93,10 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var predictedDy = 0
     private var geometryAt = 0L
     private var geometryMotion = 0L
+    private var localHits = 0L
+    private var localVisible = emptySet<String>()
+    private val localDiskMisses = android.util.LruCache<com.linguagloss.anywhere.core.TranslationCache.Key, Boolean>(800)
+    private val localDiskPending = mutableSetOf<com.linguagloss.anywhere.core.TranslationCache.Key>()
     private var treeMs = 0L
     private var placementMs = 0L
     private var renderMs = 0L
@@ -101,6 +104,10 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var removedBlocks = 0L
     private var staleResults = 0L
     private var expiry: Job? = null
+    private var needsVerification = false
+    private var predictionValid = false
+    private var retryingMissingRoot = false
+    private var geometryVerified = false
 
     private lateinit var engine: LocalTranslationProvider
     private lateinit var languageDetector: MlKitLanguageDetector
@@ -128,7 +135,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var foreground = false                   // WhatsApp/WeChat (o chat simulado) al frente
     private var currentApp: ChatApp? = null          // app al frente (null = chat simulado)
     private var activityClass: String? = null        // actividad actual de la app (solo el nombre de clase)
-    private var lastTexts: Set<String> = emptySet()  // solo en RAM, para detectar cambio de conversación
     private var lastScrollAt = 0L
     private var fullReplacements = 0L
     private var drawnItems = emptyList<DrawItem>()
@@ -165,16 +171,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             onResult = { scheduleRender() },
             onFailure = { scheduleRender() },
             canTranslate = { modelReady != false },
-            load = { key -> withContext(Dispatchers.IO) {
-                linguaApp.persistentTranslations.read(CacheAddress("ml",
-                    listOf("ml-kit-1", key.source, key.target, key.text)))?.cachedTranslation()
-            } },
             save = { key, result ->
                 val store = linguaApp.persistentTranslations
                 val revision = store.revision
                 withContext(Dispatchers.IO) {
                     store.write(CacheAddress("ml", listOf("ml-kit-1", key.source, key.target, key.text)),
-                        result.cacheJson(), revision)
+                        result.cacheJson(original = key.text), revision)
                 }
             },
         )
@@ -230,6 +232,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                     previous = it
                     coordinator.cancelPending()
                     SessionCache.cache.clear()
+                    localDiskMisses.evictAll()
+                    localDiskPending.clear()
                     groq.clear()
                     glossMemo.clear()
                     wordLookup?.clear()
@@ -288,7 +292,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         if (this::languageDetector.isInitialized) languageDetector.close()
         SessionCache.cache.clear()
         lastResult = null
-        lastTexts = emptySet()
         hasMore = false
         readerOpen = false
         sampledColors = emptyMap()
@@ -387,7 +390,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                     if (foreground && isTarget(pkg)) scheduleSnapshot()
                 }
                 scheduleForegroundCheck()
-                if (foreground) scheduleSnapshot()
+                if (foreground && pkg != packageName) scheduleSnapshot()
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
                 if (foreground && isTarget(event.packageName?.toString())) {
@@ -494,7 +497,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         popup.dismiss()
         renderJob?.cancel(); renderDebounce?.cancel(); snapshotJob?.cancel()
         lastResult = null
-        lastTexts = emptySet()
         hits = emptyList()
         hasMore = false
         epoch++
@@ -512,7 +514,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             node?.isScrollable == true && region != null &&
                 Box(rect.left, rect.top, rect.right, rect.bottom).intersection(region)?.area == region.area
         } finally { recycleCompat(node) }
-        val delta = if (reliableSource && region != null &&
+        val delta = if (predictionValid && reliableSource && region != null &&
             SystemClock.uptimeMillis() - event.eventTime < 90 && SystemClock.uptimeMillis() - geometryAt < 100 &&
             event.scrollDeltaX in -1..0) ViewportTracker.translationForScroll(event.scrollDeltaY, region) else null
         if (delta != null && region != null && kotlin.math.abs(predictedDy + delta) < region.height) {
@@ -522,8 +524,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 val bounds = message.bounds.offset(0, delta)
                 if (!bounds.intersects(region)) null else item.at(message.copy(bounds = bounds,
                     avoid = message.avoid.map { it.offset(0, delta) }), item.message.trackingId.toInt())
-            }, region)
-        }
+            }, region, lastResult?.occlusions.orEmpty().map { it.offset(0, predictedDy) })
+        } else predictionValid = false
         expireGeometry()
 
         val first = scrollGate.isStable(SystemClock.uptimeMillis())
@@ -537,11 +539,14 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     }
 
     private fun expireGeometry() {
+        needsVerification = true
         if (expiry?.isActive == true || drawnItems.isEmpty()) return
         expiry = scope.launch {
-            delay((100 - (SystemClock.uptimeMillis() - geometryAt)).coerceAtLeast(0))
-            if (SystemClock.uptimeMillis() - geometryAt >= 100 && drawnItems.isNotEmpty()) {
+            delay(84)
+            if (needsVerification && drawnItems.isNotEmpty()) {
                 hiddenBlocks += drawnItems.size
+                geometryVerified = false
+                predictionValid = false
                 clearOverlay()
             }
         }
@@ -572,6 +577,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        motionSerial++
+        expireGeometry()
         scheduleSnapshot()
     }
 
@@ -612,12 +619,20 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 if (pkg != packageName && adapter.isNonChatScreen(nonChat)) {
                     return@withContext ExtractionResult.NONE.copy(stats = ExtractionResult.NONE.stats.copy(app = adapter.app.displayName))
                 }
-                val r = adapter.extract(flattener.flatten(root), screen, density)
+                val nodes = flattener.flatten(root)
+                val r = adapter.extract(nodes, screen, density)
                 val visible = screen.copy(bottom = bottom)
                 val clipped = r.region?.intersection(visible)
-                val filtered = r.copy(region = clipped, messages = r.messages.filter {
-                    clipped?.intersects(it.bounds) ?: (r.region == null && visible.intersects(it.bounds))
-                })
+                val occlusions = if (clipped == null) emptyList() else nodes.mapNotNull { node ->
+                    val isMedia = node.className.contains("ImageView") &&
+                        node.bounds.width >= 48 * density && node.bounds.height >= 48 * density
+                    val isButton = node.className.endsWith("Button")
+                    if (isMedia || isButton) node.bounds.intersection(clipped) else null
+                }
+                val filtered = r.copy(region = clipped ?: visible.takeIf { r.region == null },
+                    occlusions = occlusions, messages = r.messages.filter {
+                        clipped?.intersects(it.bounds) ?: (r.region == null && visible.intersects(it.bounds))
+                    })
                 if (pkg == packageName) filtered.copy(stats = r.stats.copy(app = adapter.app.displayName + " (simulado)")) else filtered
             } finally {
                 recycleCompat(root)
@@ -633,13 +648,21 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
         if (captured == null) {
             groq.hideViewport()
-            clearOverlay()
-            lastResult = null
+            predictionValid = false
+            expireGeometry()
+            if (!retryingMissingRoot) {
+                retryingMissingRoot = true
+                scheduleSnapshot()
+            }
             return
         }
+        retryingMissingRoot = false
         val result = captured.copy(messages = viewport.reconcile(captured.messages, predictedDy.takeIf { it != 0 }))
         geometryAt = readingAt
         geometryMotion = motion
+        geometryVerified = true
+        predictionValid = true
+        needsVerification = false
         predictedDy = 0
         expiry?.cancel()
         ServiceStatus.setDiagnostics(result.stats)
@@ -679,7 +702,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         lastResult = result
         if (settings.showTranslated && drawnItems.isNotEmpty()) {
             val start = SystemClock.uptimeMillis()
-            publishGeometry(reposition(drawnItems, result), result.region)
+            publishGeometry(reposition(drawnItems, result), result.region, result.occlusions)
             placementMs = SystemClock.uptimeMillis() - start
         }
 
@@ -687,12 +710,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         scheduleRender()
     }
 
-    private fun publishGeometry(items: List<DrawItem>, region: Box?) {
+    private fun publishGeometry(items: List<DrawItem>, region: Box?, occlusions: List<Box>) {
         val retained = items.mapTo(HashSet()) { it.message.trackingId }
         removedBlocks += drawnItems.count { it.message.trackingId !in retained }
         drawnItems = items
-        overlay.show(items, region)
-        hits = items.flatMap { it.hits }
+        overlay.show(items, region, occlusions)
+        hits = items.flatMap { it.hits }.filter { hit -> occlusions.none { it.intersects(hit.box) } }
         applyTouchRegions()
     }
 
@@ -710,6 +733,10 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         if (!s.showTranslated && !readerOpen) return
         val app = currentApp
         val texts = r.messages.map { it.text }
+        if (!remoteActive) localHits += texts.distinct().count {
+            it !in localVisible && coordinator.lookup(it, s.sourceSpec, s.target) != null
+        }
+        localVisible = texts.toSet()
         if (remoteActive && app != null) {
             groq.submit(r.messages, s.sourceSpec, s.target, groqOptions, app)
         } else submitLocal(texts)
@@ -717,7 +744,47 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
     private fun submitLocal(texts: Collection<String>) {
         val s = settings
-        coordinator.submit(texts, s.sourceSpec, s.target, wantSpanish = s.showSpanish || readerOpen)
+        val store = linguaApp.persistentTranslations
+        val wantSpanish = s.showSpanish || readerOpen
+        if (!store.enabled) {
+            coordinator.submit(texts, s.sourceSpec, s.target, wantSpanish)
+            return
+        }
+        val ready = mutableListOf<String>()
+        val cold = texts.distinct().mapNotNull { text ->
+            val key = coordinator.key(text, s.sourceSpec, s.target)
+            if (SessionCache.cache.contains(key) || localDiskMisses.get(key) == true) {
+                ready += text
+                null
+            } else if (localDiskPending.add(key)) key else null
+        }
+        if (ready.isNotEmpty()) coordinator.submit(ready, s.sourceSpec, s.target, wantSpanish)
+        if (cold.isEmpty()) return
+        val revision = store.revision
+        scope.launch {
+            val addresses = cold.associateWith { CacheAddress("ml", listOf("ml-kit-1", it.source, it.target, it.text)) }
+            val stored = withContext(Dispatchers.IO) { store.readAll(addresses.values.toList()) }
+            if (revision != store.revision) {
+                localDiskPending.removeAll(cold.toSet())
+                scheduleSnapshot()
+                return@launch
+            }
+            val misses = mutableListOf<String>()
+            for ((key, address) in addresses) {
+                localDiskPending.remove(key)
+                val value = stored[address]?.cachedTranslation(key.text)
+                if (value == null || value.model != "ML Kit") {
+                    localDiskMisses.put(key, true)
+                    misses += key.text
+                } else if (!SessionCache.cache.contains(key)) SessionCache.cache.put(key, value)
+            }
+            if (foreground && settings.sourceSpec == s.sourceSpec && settings.target == s.target) {
+                val visible = lastResult?.messages.orEmpty().mapTo(HashSet()) { it.text }
+                val needed = misses.filter { it in visible }
+                if (needed.isNotEmpty()) coordinator.submit(needed, s.sourceSpec, s.target, wantSpanish)
+                scheduleRender()
+            }
+        }
     }
 
     // ------------------------------------------------------------------ dibujo
@@ -754,7 +821,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 val latest = lastResult ?: return@launch
                 renderMs = SystemClock.uptimeMillis() - renderStarted
                 if (s != settings || options != groqOptions || !foreground || renderEpoch != epoch ||
-                    (renderMotion != motionSerial && latest === r) || geometryMotion != motionSerial || predictedDy != 0) {
+                    (renderMotion != motionSerial && latest === r) || geometryMotion != motionSerial || !geometryVerified || predictedDy != 0) {
                     staleResults++
                     return@launch
                 }
@@ -766,13 +833,13 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                     if (updated.isNotEmpty() && drawnItems.none { old ->
                             updated.any { it.blocks === old.blocks }
                         }) fullReplacements++
-                    publishGeometry(updated, latest.region)
+                    publishGeometry(updated, latest.region, latest.occlusions)
                 } else { clearOverlay(); hits = emptyList() }
                 applyTouchRegions()
                 if (entries != null && readerOpen && r == latest) controls.showReader(entries, theme, s.fontScale, unitSource)
                 updateControls()
                 ServiceStatus.setRenderMetrics(ServiceStatus.RenderMetrics(
-                    overlay.canvasCreations, builder.layoutBuilds, fullReplacements, groq.cacheHits, groq.duplicates, coordinator.memoryHitCount(),
+                    overlay.canvasCreations, builder.layoutBuilds, fullReplacements, groq.cacheHits, groq.duplicates, localHits,
                 ))
             } finally {
                 if (renderAgain) { renderAgain = false; scheduleRender() }
@@ -972,7 +1039,11 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
     private fun hideEverything() {
         viewport.clear()
+        localVisible = emptySet()
         expiry?.cancel()
+        needsVerification = false
+        geometryVerified = false
+        predictionValid = false
         predictedDy = 0
         motionSerial++
         if (this::groq.isInitialized) groq.reset()
@@ -983,7 +1054,6 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         readerOpen = false
         epoch++
         hits = emptyList()
-        lastTexts = emptySet()
         snapshotDirty = false
         Choreographer.getInstance().removeFrameCallback(snapshotFrame)
         touchRestore?.cancel()

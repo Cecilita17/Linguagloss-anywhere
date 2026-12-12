@@ -251,7 +251,7 @@ class ControlsOverlay(
             if (callbacks.canRetryGroq()) list.addView(row("Volver a traducir mensajes visibles con Groq", color, true) {
                 dismissPanel(); callbacks.retryGroq()
             })
-            list.addView(row("Limpiar caché de traducciones", color, true) { dismissPanel(); callbacks.clearTranslations() })
+            list.addView(row("Limpiar caché en memoria", color, true) { dismissPanel(); callbacks.clearTranslations() })
             list.addView(row("Cerrar", color) { dismissPanel() })
         }
     }

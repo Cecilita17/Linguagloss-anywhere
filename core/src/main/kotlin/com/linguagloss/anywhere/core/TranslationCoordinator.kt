@@ -32,8 +32,6 @@ class TranslationCoordinator(
     private var generation = 0
     private var closed = false
     private var completed = 0L
-    private var memoryHits = 0L
-    fun memoryHitCount(): Long = synchronized(lock) { memoryHits }
     fun completedCount(): Long = synchronized(lock) { completed }
 
     fun key(text: String, spec: SourceSpec, target: Lang) =
@@ -51,7 +49,7 @@ class TranslationCoordinator(
                 val k = key(raw, spec, target)
                 if (k.text.isEmpty() || pending.containsKey(k)) continue
                 val cached = cache.get(k)
-                if (cached != null && (!wantSpanish || cached.spanishDone)) { memoryHits++; continue }
+                if (cached != null && (!wantSpanish || cached.spanishDone)) continue
                 val failed = failedAt[k]
                 if (failed != null && clock() - failed < retryAfterMs) continue
                 launched++

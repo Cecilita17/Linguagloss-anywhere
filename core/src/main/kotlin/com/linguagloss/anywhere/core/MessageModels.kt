@@ -37,6 +37,7 @@ data class ExtractionResult(
     val region: Box?,
     val usedFallbackRegion: Boolean,
     val stats: ExtractionStats,
+    val occlusions: List<Box> = emptyList(),
 ) {
     companion object {
         val NONE = ExtractionResult(false, emptyList(), null, false, ExtractionStats())

@@ -26,6 +26,7 @@ import kotlin.math.abs
 class OverlayCanvasView(context: Context) : View(context) {
     private var items: List<DrawItem> = emptyList()
     private var region: Box? = null
+    private var occlusions = emptyList<Box>()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val loc = IntArray(2)
@@ -50,9 +51,10 @@ class OverlayCanvasView(context: Context) : View(context) {
         setWillNotDraw(false)
     }
 
-    fun setItems(newItems: List<DrawItem>, newRegion: Box?) {
+    fun setItems(newItems: List<DrawItem>, newRegion: Box?, exclusions: List<Box> = emptyList()) {
         items = newItems
         region = newRegion
+        occlusions = exclusions
         if (selectedGroup != null && newItems.none { i -> i.hits.any { it.group == selectedGroup } }) selectedGroup = null
         invalidate()
     }
@@ -81,6 +83,7 @@ class OverlayCanvasView(context: Context) : View(context) {
         canvas.save()
         canvas.translate(-loc[0].toFloat(), -loc[1].toFloat())
         region?.let { canvas.clipRect(it.left, it.top, it.right, it.bottom) }
+        for (box in occlusions) canvas.clipOutRect(box.left, box.top, box.right, box.bottom)
         for (item in items) {
             val p = item.plan
             canvas.save()
@@ -134,7 +137,7 @@ class TranslationOverlay(private val service: AccessibilityService) {
         else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     }
 
-    fun show(items: List<DrawItem>, region: Box?) {
+    fun show(items: List<DrawItem>, region: Box?, occlusions: List<Box> = emptyList()) {
         if (view == null && items.isEmpty()) return
         val v = view ?: OverlayCanvasView(service).also {
             val p = params()
@@ -144,7 +147,7 @@ class TranslationOverlay(private val service: AccessibilityService) {
             it.onWordTap = onWordTap
             it.onSizeChanged = { onSizeChanged?.invoke() }
         }
-        v.setItems(items, region)
+        v.setItems(items, region, occlusions)
     }
 
     fun select(group: String?) { view?.select(group) }

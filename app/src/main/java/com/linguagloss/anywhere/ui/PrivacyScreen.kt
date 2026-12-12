@@ -46,7 +46,7 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
                 "• No envía mensajes, no escribe, no toca ni hace clics por ti.\n" +
                 "• No modifica WhatsApp ni WeChat ni sus archivos: solo dibuja encima.\n" +
                 "• No lee tu campo de escritura, contraseñas, notificaciones ni otras apps.\n" +
-                "• No guarda nombres, números de teléfono ni historial de conversaciones.\n" +
+                "• No almacena nombres de contactos ni números telefónicos como metadatos.\n" +
                 "• No escribe los mensajes en ningún registro (log).\n" +
                 "• No usa analítica, cuentas, servidores propios ni procesamiento externo con ML Kit.",
             )
@@ -54,7 +54,7 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
         SectionCard("Dónde se procesa") {
             Text("ML Kit procesa los mensajes en tu teléfono y es el motor predeterminado. " +
                 "Al autorizar Groq para una app, se envía el texto visible a ese servicio externo. El contexto adicional es opcional. " +
-                "La clave personal se cifra con Android Keystore. El consumo se guarda como cifras y las traducciones quedan en RAM.")
+                "La clave personal se cifra con Android Keystore. El consumo se guarda como cifras. Las traducciones quedan en RAM por defecto. Si autorizás guardarlas, la caché local se cifra y se excluye de las copias de seguridad.")
         }
         SectionCard("Captura de pantalla puntual (solo colores)") {
             Text("Para que la traducción tenga el mismo color que cada burbuja, el servicio toma una captura momentánea con " +
@@ -63,7 +63,7 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
         }
         SectionCard("Modo diccionario") {
             Text("Al tocar una palabra, su significado se busca en diccionarios guardados dentro de la app y, si no está, " +
-                "con el traductor local de ML Kit. Las consultas y su caché están solo en memoria RAM. En modo diccionario la capa " +
+                "con el traductor local de ML Kit. Podés conservar las definiciones en la caché cifrada opcional. En modo diccionario la capa " +
                 "solo recibe toques sobre las palabras traducidas; no hace clics ni gestos en WhatsApp o WeChat.")
         }
         SectionCard("Diccionarios y licencias") {
@@ -80,7 +80,7 @@ fun PrivacyScreen(vm: MainViewModel, onBack: () -> Unit) {
             OutlinedButton(
                 onClick = { ServiceStatus.clearCaches(); Toast.makeText(ctx, "Caché de traducciones borrada", Toast.LENGTH_SHORT).show() },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Borrar caché de traducciones ahora") }
+            ) { Text("Borrar caché en memoria") }
             OutlinedButton(onClick = { vm.deleteAllModels() }, modifier = Modifier.fillMaxWidth()) {
                 Text("Eliminar modelos descargados")
             }

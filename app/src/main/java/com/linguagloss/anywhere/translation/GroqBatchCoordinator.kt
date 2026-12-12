@@ -122,7 +122,7 @@ internal class GroqBatchCoordinator(
                 val restored = withContext(Dispatchers.IO) { disk.readAll(addresses.values.toList()) }
                 var loaded = false
                 for ((key, address) in addresses) {
-                    val translation = restored[address]?.cachedTranslation() ?: continue
+                    val translation = restored[address]?.cachedTranslation(key.message.text) ?: continue
                     if (translation.model != key.model.id || cache[address(key)] != null) continue
                     cache[address(key)] = translation
                     failures.remove(key)
@@ -176,7 +176,7 @@ internal class GroqBatchCoordinator(
                         forced.remove(key)
                         if (disk != null && revision != null && disk.enabled) {
                             val estimate = (result.report.costMicros / batch.size).coerceAtLeast(0)
-                            scope.launch(Dispatchers.IO) { disk.write(address(key), translated.cacheJson(estimate), revision) }
+                            scope.launch(Dispatchers.IO) { disk.write(address(key), translated.cacheJson(estimate, key.message.text), revision) }
                         }
                     } else {
                         failures.put(key, Failure((failures.get(key)?.attempts ?: 0) + 1, clock(), result.report.error ?: GroqError.INVALID))
