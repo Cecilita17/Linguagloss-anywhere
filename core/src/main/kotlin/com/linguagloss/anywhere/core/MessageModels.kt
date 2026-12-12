@@ -27,6 +27,8 @@ data class ChatMessage(
     val avoid: List<Box> = emptyList(),
     /** True when the adapter read a text property, rather than an inferred accessibility label. */
     val hasDirectText: Boolean = true,
+    val timestamp: String? = null,
+    val trackingId: Long = 0,
 )
 
 data class ExtractionResult(

@@ -81,7 +81,7 @@ class MessageExtractor(
         // Adjacent bubbles often have nearly aligned text. Use the scroll-list
         // hierarchy when it is available, and use a nearby timestamp as extra
         // evidence of a separate bubble in a flattened tree.
-        fun hasOwnTime(node: RawNode): Boolean = times.any { time ->
+        fun timeFor(node: RawNode): RawNode? = times.firstOrNull { time ->
             val b = node.bounds
             val t = time.bounds
             (node.rowId == null || time.rowId == null || node.rowId == time.rowId) &&
@@ -90,7 +90,7 @@ class MessageExtractor(
         }
         fun couldShareBubble(first: RawNode, second: RawNode): Boolean =
             (first.rowId == null || second.rowId == null || first.rowId == second.rowId) &&
-                !hasOwnTime(first)
+                timeFor(first) == null
         for (i in 0 until sorted.size - 1) {
             val c = sorted[i].bounds
             val nxt = sorted[i + 1].bounds
@@ -125,13 +125,13 @@ class MessageExtractor(
             if (kept.any { it.text?.trim() == n.text?.trim() && overlapRatio(it.bounds, n.bounds) > 0.8f }) continue
             kept += n
             val b = n.bounds
-            val side = sideOf(b, region) ?: if (hasOwnTime(n)) {
+            val side = sideOf(b, region) ?: if (timeFor(n) != null) {
                 if (b.centerX >= region.centerX) Side.SENT else Side.RECEIVED
             } else continue
             val text = n.text!!.trim()
             if (!seen.add(b to text)) continue
             val avoid = (times.map { it.bounds } + smallIcons).filter { it.intersects(b) }
-            messages += ChatMessage(text, b, side, avoid)
+            messages += ChatMessage(text, b, side, avoid, timestamp = timeFor(n)?.text?.trim())
         }
 
         stats = stats.copy(

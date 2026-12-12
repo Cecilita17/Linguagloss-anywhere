@@ -136,6 +136,7 @@ fun HomeScreen(
         }
 
         TranslationEngineSettings()
+        TranslationCacheSettings()
         TranslationTestSettings(s.target)
 
         // Idiomas

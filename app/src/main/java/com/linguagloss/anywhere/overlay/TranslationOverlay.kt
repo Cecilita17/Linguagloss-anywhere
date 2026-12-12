@@ -29,9 +29,6 @@ class OverlayCanvasView(context: Context) : View(context) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val loc = IntArray(2)
-    private val radius = 3f * resources.displayMetrics.density
-    private val padX = (2 * resources.displayMetrics.density).toInt()
-    private val padY = (1 * resources.displayMetrics.density).toInt()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -89,7 +86,8 @@ class OverlayCanvasView(context: Context) : View(context) {
             canvas.save()
             for (c in p.clipOut) canvas.clipOutRect(c.left, c.top, c.right, c.bottom)   // no tapar hora/ticks
             fillPaint.color = item.palette.fill
-            canvas.drawRoundRect(p.fill.inflate(padX, padY).toRectF(), radius, radius, fillPaint)
+            canvas.drawRect(p.fill.toRectF(), fillPaint)
+            canvas.clipRect(p.textBox.left, p.textBox.top, p.textBox.right, p.textBox.bottom)
             canvas.translate(p.textBox.left.toFloat(), p.textBox.top.toFloat())
             val sel = selectedGroup?.let { g -> item.hits.firstOrNull { it.group == g } }
             if (sel != null) {

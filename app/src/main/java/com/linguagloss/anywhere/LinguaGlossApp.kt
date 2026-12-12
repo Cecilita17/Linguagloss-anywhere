@@ -12,7 +12,8 @@ class LinguaGlossApp : Application() {
     val modelManager: ModelManager by lazy { ModelManager() }
     val groqSettings by lazy { com.linguagloss.anywhere.translation.GroqSettings(this) }
     val groqProvider by lazy { com.linguagloss.anywhere.translation.GroqTranslationProvider(groqSettings) }
-    val lexicon: LexiconHolder = LexiconHolder()
+    internal val persistentTranslations by lazy { com.linguagloss.anywhere.data.PersistentTranslations(this) }
+    val lexicon: LexiconHolder by lazy { LexiconHolder(com.linguagloss.anywhere.data.LinguisticRecords(persistentTranslations)) }
 }
 
 /**
@@ -20,7 +21,7 @@ class LinguaGlossApp : Application() {
  * solo cuando el idioma de aprendizaje es chino, y liberados al dejar de necesitarse.
  * Se leen de los recursos de la APK: nada se descarga ni se escribe.
  */
-class LexiconHolder {
+class LexiconHolder(private val storage: com.linguagloss.anywhere.core.LexicalStorage? = null) {
     @Volatile var tools: LanguageTools = LanguageTools(null)
         private set
     @Volatile var chinese: ChineseResources? = null
@@ -38,7 +39,7 @@ class LexiconHolder {
         try {
             val res = ChineseResources.loadFromClasspath()
             chinese = res
-            tools = LanguageTools(res)
+            tools = LanguageTools(res, storage)
             return true
         } finally {
             loading = false

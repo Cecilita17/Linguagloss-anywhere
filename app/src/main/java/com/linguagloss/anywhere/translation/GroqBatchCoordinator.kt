@@ -6,6 +6,12 @@ import com.linguagloss.anywhere.core.Lang
 import com.linguagloss.anywhere.core.SourceSpec
 import com.linguagloss.anywhere.core.TextClassifier
 import com.linguagloss.anywhere.core.Translated
+import com.linguagloss.anywhere.data.CacheAddress
+import com.linguagloss.anywhere.data.TranslationBacking
+import com.linguagloss.anywhere.data.cacheJson
+import com.linguagloss.anywhere.data.cachedTranslation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -18,20 +24,29 @@ internal class GroqBatchCoordinator(
     private val translate: suspend (List<GroqMessage>, SourceSpec, Lang, GroqOptions, ChatApp) -> GroqBatch,
     private val onResult: () -> Unit,
     private val fallback: (Collection<String>) -> Unit,
+    private val storage: TranslationBacking? = null,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
-    private data class Key(val source: SourceSpec, val target: Lang, val model: GroqModel, val contextual: Boolean, val message: GroqMessage, val prompt: Int = GroqProtocol.PROMPT_VERSION)
+    private data class Key(val source: SourceSpec, val target: Lang, val model: GroqModel, val contextual: Boolean, val contextApp: String, val message: GroqMessage, val prompt: Int = GroqProtocol.PROMPT_VERSION)
     private data class Failure(val attempts: Int, val at: Long, val reason: GroqError)
     private class LruMap<K, V>(private val capacity: Int) : LinkedHashMap<K, V>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > capacity
     }
 
-    private val cache = LruMap<Key, Translated>(400)
+    private val cache = LruMap<CacheAddress, Translated>(400)
     private val failures = LruMap<Key, Failure>(400)
     // Freeze the first verified nearby context for a text in this conversation. Scrolling
     // changes which neighbors can be read, so selecting them again would invalidate the key.
     private val contexts = LruMap<String, List<String>>(400)
     private var job: Job? = null
+    private var hydrate: Job? = null
+    private var cacheApp = ""
+    private val forced = mutableSetOf<Key>()
+    var requests = 0L
+        private set
+
+    private fun address(key: Key) = CacheAddress("groq", listOf(key.source.keyCode, key.target.code,
+        key.model.id, key.prompt.toString(), key.contextual.toString(), key.contextApp, key.message.text))
     private var pending = emptySet<Key>()
     private var visible = emptyList<Key>()
     var cacheHits = 0L
@@ -50,11 +65,11 @@ internal class GroqBatchCoordinator(
     private var excludedTexts = emptyMap<String, GroqError>()
 
     private fun key(text: String, source: SourceSpec, target: Lang, options: GroqOptions) =
-        Key(source, target, options.model, options.context,
-            GroqMessage(text, if (options.context) contexts[text].orEmpty() else emptyList()))
+        Key(source, target, options.model, options.context, if (options.context) cacheApp else "",
+            GroqMessage(text, if (options.context) contexts[cacheApp + text].orEmpty() else emptyList()))
 
     fun lookup(text: String, source: SourceSpec, target: Lang, options: GroqOptions) =
-        cache[key(text, source, target, options)]
+        cache[address(key(text, source, target, options))]
 
     fun failure(text: String, source: SourceSpec, target: Lang, options: GroqOptions): GroqError? =
         excludedTexts[text] ?: failures[key(text, source, target, options)]?.reason
@@ -63,14 +78,16 @@ internal class GroqBatchCoordinator(
         cancelWork()
         for (text in texts) {
             val key = key(text, source, target, options)
-            cache.remove(key)
+            cache.remove(address(key))
             failures.remove(key)
+            forced.add(key)
         }
     }
 
     fun resetFailures() = failures.clear()
 
     fun submit(messages: List<ChatMessage>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp) {
+        cacheApp = app.packageName
         val texts = messages.map { it.text }
         val eligible = messages.map {
             it.hasDirectText && it.text.length <= GroqProtocol.MAX_INPUT &&
@@ -83,26 +100,47 @@ internal class GroqBatchCoordinator(
         if (options.fallback && excluded.isNotEmpty()) fallback(excluded)
         val keys = texts.mapIndexedNotNull { index, text ->
             if (!eligible[index]) return@mapIndexedNotNull null
-            val context = if (!options.context) emptyList() else contexts.get(text) ?: run {
+            val context = if (!options.context) emptyList() else contexts.get(cacheApp + text) ?: run {
                 val nearby = ((index - 2)..(index + 2)).mapNotNull { neighbor ->
                     texts.getOrNull(neighbor)?.takeIf { it != text && it.length <= 160 && eligible[neighbor] }
                 }.distinct().take(2)
-                contexts.put(text, nearby)
+                contexts.put(cacheApp + text, nearby)
                 nearby
             }
-            Key(source, target, options.model, options.context, GroqMessage(text, context))
+            Key(source, target, options.model, options.context, if (options.context) cacheApp else "", GroqMessage(text, context))
         }.distinct()
-        cacheHits += keys.count { it !in visible && cache.get(it) != null }
+        cacheHits += keys.count { it !in visible && cache[address(it)] != null }
         duplicates += keys.count { it in pending }
         val changed = keys.toSet() != visible.toSet()
         visible = keys
-        if (!changed || job?.isActive == true) return
+        if (!changed) return
+        hydrate?.cancel()
+        val disk = storage
+        if (disk?.enabled == true) {
+            val addresses = keys.filter { cache[address(it)] == null && it !in forced }.associateWith(::address)
+            hydrate = scope.launch {
+                val restored = withContext(Dispatchers.IO) { disk.readAll(addresses.values.toList()) }
+                var loaded = false
+                for ((key, address) in addresses) {
+                    val translation = restored[address]?.cachedTranslation() ?: continue
+                    if (translation.model != key.model.id || cache[address(key)] != null) continue
+                    cache[address(key)] = translation
+                    failures.remove(key)
+                    loaded = true
+                }
+                if (loaded) onResult()
+            }
+        }
+        if (job?.isActive == true) return
         job = scope.launch {
             // Batch viewport changes occurring across adjacent accessibility frames.
             delay(35)
             while (true) {
+                val read = hydrate
+                read?.join()
+                if (read !== hydrate) continue
                 val now = clock()
-                val missing = visible.filter { cache.get(it) == null }
+                val missing = visible.filter { cache[address(it)] == null }
                 val unavailable = missing.filter {
                     failures.get(it)?.let { failure -> failure.attempts >= 2 || now - failure.at < 30_000 } == true
                 }
@@ -116,7 +154,9 @@ internal class GroqBatchCoordinator(
                     }
                 if (batch.isEmpty()) break
                 pending = batch.toSet()
+                val revision = disk?.revision
                 val result = try {
+                    requests++
                     translate(batch.map { it.message }, source, target, options, app)
                 } catch (e: CancellationException) {
                     throw e
@@ -130,18 +170,23 @@ internal class GroqBatchCoordinator(
                 batch.forEachIndexed { index, key ->
                     val translated = result.translations[index]
                     if (translated != null) {
-                        cache.put(key, translated)
+                        cache.put(address(key), translated)
                         translatedCount++
                         failures.remove(key)
+                        forced.remove(key)
+                        if (disk != null && revision != null && disk.enabled) {
+                            val estimate = (result.report.costMicros / batch.size).coerceAtLeast(0)
+                            scope.launch(Dispatchers.IO) { disk.write(address(key), translated.cacheJson(estimate), revision) }
+                        }
                     } else {
                         failures.put(key, Failure((failures.get(key)?.attempts ?: 0) + 1, clock(), result.report.error ?: GroqError.INVALID))
                     }
                 }
-                val failed = batch.filter { cache[it] == null }
+                val failed = batch.filter { cache[address(it)] == null }
                 if (options.fallback && failed.isNotEmpty()) fallback(failed.map { it.message.text })
                 onResult()
                 if (result.translations.isEmpty() && result.report.error !in setOf(GroqError.INVALID, GroqError.TRUNCATED)) {
-                    for (key in visible.filter { cache[it] == null && it !in batch }) {
+                    for (key in visible.filter { cache[address(it)] == null && it !in batch }) {
                         failures[key] = Failure(1, clock(), result.report.error ?: GroqError.INVALID)
                         if (options.fallback) fallback(listOf(key.message.text))
                     }
@@ -156,18 +201,19 @@ internal class GroqBatchCoordinator(
 
     fun cancelWork() {
         job?.cancel()
+        hydrate?.cancel()
+        hydrate = null
+        forced.clear()
         pending = emptySet()
         visible = emptyList()
         excludedTexts = emptyMap()
     }
 
-    fun reset() {
-        cancelWork()
-        contexts.clear()
-    }
+    fun reset() { cancelWork() }
 
     fun clear() {
         reset()
+        contexts.clear()
         failures.clear()
         cache.clear()
     }

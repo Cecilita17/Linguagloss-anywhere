@@ -33,12 +33,12 @@ class DrawItem(
     }
 }
 
-private fun Box.offset(dx: Int, dy: Int) = Box(left + dx, top + dy, right + dx, bottom + dy)
+internal fun Box.offset(dx: Int, dy: Int) = Box(left + dx, top + dy, right + dx, bottom + dy)
 
 internal fun ChatMessage.relative(): ChatMessage {
     val dx = -bounds.left
     val dy = -bounds.top
-    return copy(bounds = bounds.offset(dx, dy), avoid = avoid.filter { it.intersects(bounds) }.map { it.offset(dx, dy) })
+    return copy(trackingId = 0, timestamp = null, bounds = bounds.offset(dx, dy), avoid = avoid.filter { it.intersects(bounds) }.map { it.offset(dx, dy) })
 }
 
 class BuiltOverlay(val items: List<DrawItem>, val hasMore: Boolean) {

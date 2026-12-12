@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Estado en memoria compartido entre el servicio y la interfaz (mismo proceso). */
 object ServiceStatus {
     data class RenderMetrics(val canvasCreations: Long = 0, val layoutBuilds: Long = 0,
-        val fullReplacements: Long = 0, val groqHits: Long = 0, val duplicates: Long = 0)
+        val fullReplacements: Long = 0, val groqHits: Long = 0, val duplicates: Long = 0, val localHits: Long = 0)
 
     private val _renderMetrics = MutableStateFlow(RenderMetrics())
     val renderMetrics = _renderMetrics.asStateFlow()

@@ -21,6 +21,9 @@ class TranslationCoordinator(
     private val clock: () -> Long = System::currentTimeMillis,
     private val onResult: () -> Unit = {},
     private val onFailure: () -> Unit = {},
+    private val load: suspend (TranslationCache.Key) -> Translated? = { null },
+    private val save: suspend (TranslationCache.Key, Translated) -> Unit = { _, _ -> },
+    private val canTranslate: () -> Boolean = { true },
 ) {
     private val semaphore = Semaphore(maxConcurrent)
     private val pending = HashMap<TranslationCache.Key, Job>()
@@ -29,6 +32,8 @@ class TranslationCoordinator(
     private var generation = 0
     private var closed = false
     private var completed = 0L
+    private var memoryHits = 0L
+    fun memoryHitCount(): Long = synchronized(lock) { memoryHits }
     fun completedCount(): Long = synchronized(lock) { completed }
 
     fun key(text: String, spec: SourceSpec, target: Lang) =
@@ -46,24 +51,36 @@ class TranslationCoordinator(
                 val k = key(raw, spec, target)
                 if (k.text.isEmpty() || pending.containsKey(k)) continue
                 val cached = cache.get(k)
-                if (cached != null && (!wantSpanish || cached.spanishDone)) continue
+                if (cached != null && (!wantSpanish || cached.spanishDone)) { memoryHits++; continue }
                 val failed = failedAt[k]
                 if (failed != null && clock() - failed < retryAfterMs) continue
                 launched++
                 val job = scope.launch {
                     try {
-                        val result = semaphore.withPermit { translator.translate(k.text, spec, target, wantSpanish, cached) }
+                        val restored = cached ?: load(k)
+                        if (restored != null && cached == null) {
+                            synchronized(lock) { if (!closed && gen == generation) cache.put(k, restored) }
+                            onResult()
+                        }
+                        if (restored == null && !canTranslate()) throw IllegalStateException()
+                        val needsTranslation = restored == null || (wantSpanish && !restored.spanishDone && canTranslate())
+                        val result = if (needsTranslation) semaphore.withPermit {
+                            translator.translate(k.text, spec, target, wantSpanish, restored)
+                        } else checkNotNull(restored)
                         var accepted = false
                         synchronized(lock) {
                             if (!closed && gen == generation) {
                                 pending.remove(k)
                                 cache.put(k, result)
-                                if (cached == null) completed++
+                                if (restored == null) completed++
                                 failedAt.remove(k)
                                 accepted = true
                             }
                         }
-                        if (accepted) onResult()
+                        if (accepted) {
+                            onResult()
+                            if (needsTranslation) save(k, result)
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

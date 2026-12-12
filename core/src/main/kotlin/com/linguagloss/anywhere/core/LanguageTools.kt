@@ -30,7 +30,14 @@ class ChineseResources(
  * Segmentación, pinyin, diccionario, traducción contextual y renderizado están separados;
  * esta clase solo combina los dos primeros con caché LRU (solo en memoria).
  */
-class LanguageTools(private val zh: ChineseResources?) {
+interface LexicalStorage {
+    fun units(lang: Lang, text: String): List<LexUnit>?
+    fun saveUnits(lang: Lang, text: String, units: List<LexUnit>)
+    fun pinyin(text: String): List<String?>?
+    fun savePinyin(text: String, readings: List<String?>)
+}
+
+class LanguageTools(private val zh: ChineseResources?, private val storage: LexicalStorage? = null) {
     private val chineseSegmenter = TextSegmenter(zh?.segmenter, zh?.phrases)
     private val genericSegmenter = TextSegmenter(null, null)
     private val unitCache = TranslationCache<List<LexUnit>>(maxEntries = 600)
@@ -42,15 +49,17 @@ class LanguageTools(private val zh: ChineseResources?) {
     fun units(text: String, lang: Lang): List<LexUnit> {
         val key = TranslationCache.Key("units", lang.code, text)
         unitCache.get(key)?.let { return it }
+        storage?.units(lang, text)?.let { unitCache.put(key, it); return it }
         // El chino (y cualquier texto con caracteres chinos) usa el segmentador por palabras.
         val seg = if (lang == Lang.CHINESE || PinyinConverter.containsHan(text)) chineseSegmenter else genericSegmenter
-        return seg.units(text).also { unitCache.put(key, it) }
+        return seg.units(text).also { unitCache.put(key, it); storage?.saveUnits(lang, text, it) }
     }
 
     /** Pinyin numérico de cada unidad («chao1 shi4»), resuelto en contexto; null si no es chino. */
     fun pinyinNumeric(text: String, units: List<LexUnit>): List<String?> {
         val key = TranslationCache.Key("pinyin", "zh", text)
         pinyinCache.get(key)?.let { if (it.size == units.size) return it }
+        storage?.pinyin(text)?.let { if (it.size == units.size) { pinyinCache.put(key, it); return it } }
         val perChar = PinyinConverter.numeric(text)
         val out = units.map { u ->
             if (u.type != UnitType.WORD || !PinyinConverter.containsHan(u.text)) null
@@ -58,6 +67,7 @@ class LanguageTools(private val zh: ChineseResources?) {
                 .let { syl -> if (syl.all { it == null }) null else syl.joinToString(" ") { it ?: "" }.trim() }
         }
         pinyinCache.put(key, out)
+        storage?.savePinyin(text, out)
         return out
     }
 
