@@ -313,6 +313,7 @@ class ControlsOverlay(
         val titleBar = if (readerPanel == null) header else LinearLayout(service).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(header, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(row("Detalles", accent) { readerPanel.toggleDetails() })
             addView(row("Cerrar", accent) { dismissPanel() })
         }
         val root = LinearLayout(service).apply {

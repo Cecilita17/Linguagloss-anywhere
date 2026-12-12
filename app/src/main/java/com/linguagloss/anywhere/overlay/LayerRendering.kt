@@ -127,12 +127,17 @@ class AndroidLayerMeasurer(val source: UnitSource) : LayerMeasurer {
 
 /** Una capa ya medida y lista para pintar. */
 sealed class Block(val height: Int) {
+    abstract val contentWidth: Float
     abstract fun draw(canvas: Canvas)
     /** Resalta la palabra [wordIndex] (solo bloques interlineales). */
     open fun drawHighlight(canvas: Canvas, wordIndex: Int, paint: Paint) {}
 }
 
 class TextBlock(private val layout: StaticLayout) : Block(layout.height) {
+    override val contentWidth: Float
+        get() = (0 until layout.lineCount).maxOfOrNull {
+            if (layout.getParagraphDirection(it) < 0) layout.width.toFloat() else layout.getLineRight(it)
+        } ?: 0f
     override fun draw(canvas: Canvas) = layout.draw(canvas)
 }
 
@@ -145,6 +150,7 @@ class InterBlock(
     private val topPaint: TextPaint,
     private val bottomPaint: TextPaint,
 ) : Block(layout.height) {
+    override val contentWidth get() = layout.width
     private val rect = RectF()
 
     override fun draw(canvas: Canvas) {

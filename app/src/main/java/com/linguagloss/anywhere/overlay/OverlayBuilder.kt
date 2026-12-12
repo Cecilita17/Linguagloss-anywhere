@@ -47,7 +47,8 @@ class BuiltOverlay(val items: List<DrawItem>, val hasMore: Boolean) {
 }
 
 /** Entrada del modo lector ampliado (mensaje completo con sus tres capas). */
-class ReaderEntry(val side: Side, val layers: List<Layer>, val original: String, val provenance: String)
+data class ReaderEntry(val side: Side, val layers: List<Layer>, val original: String, val provenance: String,
+    val id: Long, val timestamp: String?)
 
 /** Colores de burbuja muestreados (o de respaldo) por lado. */
 class BubbleTheme(private val sampled: Map<Side, Int>, private val dark: Boolean) {
@@ -120,9 +121,10 @@ class OverlayBuilder(context: Context, source: UnitSource) {
 
     /** Capas completas (con español) de todos los mensajes visibles traducidos, de arriba abajo. */
     fun readerEntries(extraction: ExtractionResult, settings: UserSettings, translationOf: (String) -> Translated?): List<ReaderEntry> =
-        extraction.messages.sortedBy { it.bounds.top }.mapNotNull { m ->
+        com.linguagloss.anywhere.core.readerMessages(extraction.messages).mapNotNull { m ->
             val t = translationOf(m.text) ?: return@mapNotNull null
-            ReaderEntry(m.side, LayerBuilder.wanted(settings, t, includeSpanish = true), m.text, t.model + (t.fallbackReason?.let { " · Respaldo: $it" } ?: ""))
+            ReaderEntry(m.side, LayerBuilder.wanted(settings, t, includeSpanish = true), m.text,
+                t.model + (t.fallbackReason?.let { " · Respaldo: $it" } ?: ""), m.trackingId, m.timestamp)
         }
 }
 

@@ -186,6 +186,8 @@ fun HomeScreen(
 
         // Visualización
         SectionCard("Visualización") {
+            SwitchRow("Superponer traducciones", "Cuando está apagado, podés traducir desde el lector ampliado (≡).",
+                s.showTranslated) { show -> vm.update { it.copy(showTranslated = show) } }
             InterlinearPicker(s) { mode -> vm.setInterlinear(mode) }
             Text("Formato interlineal por palabras", style = MaterialTheme.typography.labelLarge)
             SwitchRow(

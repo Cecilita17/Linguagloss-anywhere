@@ -962,7 +962,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         // Sin regiones táctiles (Android < 14) el modo diccionario funciona dentro del lector ampliado: el botón «≡» queda visible.
         val readerFallback = s.dictionaryMode && !TranslationOverlay.supportsTouchRegions
         controls.show(
-            label = s.target.buttonCode, state = state, hasMore = hasMore || readerFallback,
+            label = s.target.buttonCode, state = state, hasMore = hasMore || readerFallback || lastResult?.messages?.isNotEmpty() == true,
             x = s.buttonX, y = s.buttonY, dictionary = s.dictionaryMode,
         )
     }
@@ -970,7 +970,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private val controlCallbacks = object : ControlsOverlay.Callbacks {
         override fun onToggle() = update { it.copy(showTranslated = !it.showTranslated) }
         override fun onMoved(x: Int, y: Int) = update { it.copy(buttonX = x, buttonY = y) }
-        override fun onLanguageSelected(lang: Lang) = update { it.copy(target = lang, showTranslated = true) }
+        override fun onLanguageSelected(lang: Lang) = update { it.copy(target = lang) }
         override fun onTogglePronunciation() = update { it.copy(showPronunciation = !it.showPronunciation) }
         override fun onToggleSpanish() = update { it.copy(showSpanish = !it.showSpanish) }
         override fun onViewOriginal() = update { it.copy(showTranslated = !it.showTranslated) }
@@ -1011,7 +1011,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             groq.retryVisible(lastResult?.messages.orEmpty().map { it.text }, settings.sourceSpec,
                 settings.target, groqOptions)
             clearOverlay()
-            if (!settings.showTranslated) update { it.copy(showTranslated = true) }
+            if (!settings.showTranslated && !readerOpen) onReaderOpened()
             else { ensureTranslations(); scheduleRender() }
         }
         override fun clearTranslations() { ServiceStatus.clearCaches(); scheduleSnapshot() }
