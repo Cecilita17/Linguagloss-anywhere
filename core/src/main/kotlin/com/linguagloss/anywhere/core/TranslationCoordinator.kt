@@ -21,7 +21,6 @@ class TranslationCoordinator(
     private val clock: () -> Long = System::currentTimeMillis,
     private val onResult: () -> Unit = {},
     private val onFailure: () -> Unit = {},
-    private val load: suspend (TranslationCache.Key) -> Translated? = { null },
     private val save: suspend (TranslationCache.Key, Translated) -> Unit = { _, _ -> },
     private val canTranslate: () -> Boolean = { true },
 ) {
@@ -55,29 +54,30 @@ class TranslationCoordinator(
                 launched++
                 val job = scope.launch {
                     try {
-                        val restored = cached ?: load(k)
-                        if (restored != null && cached == null) {
-                            synchronized(lock) { if (!closed && gen == generation) cache.put(k, restored) }
-                            onResult()
+                        if (!canTranslate()) {
+                            synchronized(lock) {
+                                if (gen == generation) {
+                                    pending.remove(k)
+                                    failedAt[k] = clock()
+                                }
+                            }
+                            onFailure()
+                            return@launch
                         }
-                        if (restored == null && !canTranslate()) throw IllegalStateException()
-                        val needsTranslation = restored == null || (wantSpanish && !restored.spanishDone && canTranslate())
-                        val result = if (needsTranslation) semaphore.withPermit {
-                            translator.translate(k.text, spec, target, wantSpanish, restored)
-                        } else checkNotNull(restored)
+                        val result = semaphore.withPermit { translator.translate(k.text, spec, target, wantSpanish, cached) }
                         var accepted = false
                         synchronized(lock) {
                             if (!closed && gen == generation) {
                                 pending.remove(k)
                                 cache.put(k, result)
-                                if (restored == null) completed++
+                                if (cached == null) completed++
                                 failedAt.remove(k)
                                 accepted = true
                             }
                         }
                         if (accepted) {
                             onResult()
-                            if (needsTranslation) save(k, result)
+                            save(k, result)
                         }
                     } catch (e: CancellationException) {
                         throw e

@@ -84,6 +84,18 @@ internal class GroqBatchCoordinator(
         }
     }
 
+    fun persistCurrentTranslations() {
+        val disk = storage ?: return
+        if (!disk.enabled) return
+        val revision = disk.revision
+        val entries = cache.toMap()
+        scope.launch(Dispatchers.IO) {
+            for ((address, translated) in entries) {
+                disk.write(address, translated.cacheJson(original = address.fields.last()), revision)
+            }
+        }
+    }
+
     fun resetFailures() = failures.clear()
 
     fun submit(messages: List<ChatMessage>, source: SourceSpec, target: Lang, options: GroqOptions, app: ChatApp) {

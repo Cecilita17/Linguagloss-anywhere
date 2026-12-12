@@ -22,7 +22,7 @@ class LinguaGlossApp : Application() {
  * Se leen de los recursos de la APK: nada se descarga ni se escribe.
  */
 class LexiconHolder(private val storage: com.linguagloss.anywhere.core.LexicalStorage? = null) {
-    @Volatile var tools: LanguageTools = LanguageTools(null)
+    @Volatile var tools: LanguageTools = LanguageTools(null, storage)
         private set
     @Volatile var chinese: ChineseResources? = null
         private set
@@ -49,7 +49,7 @@ class LexiconHolder(private val storage: com.linguagloss.anywhere.core.LexicalSt
     @Synchronized
     fun release() {
         chinese = null
-        tools = LanguageTools(null)
+        tools = LanguageTools(null, storage)
     }
 }
 

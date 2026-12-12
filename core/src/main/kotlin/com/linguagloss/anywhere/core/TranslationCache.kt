@@ -19,4 +19,5 @@ class TranslationCache<V : Any>(private val maxEntries: Int = 600) {
     @Synchronized fun contains(key: Key): Boolean = map.containsKey(key)
     @Synchronized fun clear() = map.clear()
     @Synchronized fun size(): Int = map.size
+    @Synchronized fun snapshot(): Map<Key, V> = map.toMap()
 }

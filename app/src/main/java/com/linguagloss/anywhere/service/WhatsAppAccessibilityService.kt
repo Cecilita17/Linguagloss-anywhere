@@ -244,6 +244,29 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        scope.launch {
+            val disk = linguaApp.persistentTranslations
+            var wasEnabled = disk.enabled
+            disk.policy.collect { policy ->
+                if (policy.enabled != wasEnabled) {
+                    wasEnabled = policy.enabled
+                    localDiskMisses.evictAll()
+                    if (policy.enabled) {
+                        groq.persistCurrentTranslations()
+                        val revision = disk.revision
+                        val entries = SessionCache.cache.snapshot()
+                        launch(Dispatchers.IO) {
+                            for ((key, value) in entries) {
+                                disk.write(CacheAddress("ml", listOf("ml-kit-1", key.source, key.target, key.text)),
+                                    value.cacheJson(original = key.text), revision)
+                            }
+                        }
+                    }
+                    groq.cancelWork()
+                    scheduleSnapshot()
+                }
+            }
+        }
         ServiceStatus.setConnected(true)
 
         scope.launch {
@@ -330,7 +353,10 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         }
         if (foreground) {
             updateControls()
-            if (!new.showTranslated) clearOverlay() else scheduleSnapshot()
+            if (!new.showTranslated) clearOverlay() else {
+                scheduleSnapshot()
+                scheduleRender()
+            }
         }
     }
 
@@ -390,7 +416,10 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                     if (foreground && isTarget(pkg)) scheduleSnapshot()
                 }
                 scheduleForegroundCheck()
-                if (foreground && pkg != packageName) scheduleSnapshot()
+                if (foreground && pkg != packageName) {
+                    expireGeometry()
+                    scheduleSnapshot()
+                }
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
                 if (foreground && isTarget(event.packageName?.toString())) {
@@ -515,7 +544,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 Box(rect.left, rect.top, rect.right, rect.bottom).intersection(region)?.area == region.area
         } finally { recycleCompat(node) }
         val delta = if (predictionValid && reliableSource && region != null &&
-            SystemClock.uptimeMillis() - event.eventTime < 90 && SystemClock.uptimeMillis() - geometryAt < 100 &&
+            SystemClock.uptimeMillis() - event.eventTime in 0L..90L &&
             event.scrollDeltaX in -1..0) ViewportTracker.translationForScroll(event.scrollDeltaY, region) else null
         if (delta != null && region != null && kotlin.math.abs(predictedDy + delta) < region.height) {
             predictedDy += delta
@@ -699,15 +728,19 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        val previous = lastResult
+        val hadBlocks = drawnItems.isNotEmpty()
         lastResult = result
-        if (settings.showTranslated && drawnItems.isNotEmpty()) {
+        if (settings.showTranslated && hadBlocks) {
             val start = SystemClock.uptimeMillis()
             publishGeometry(reposition(drawnItems, result), result.region, result.occlusions)
             placementMs = SystemClock.uptimeMillis() - start
         }
 
         ensureTranslations()
-        scheduleRender()
+        val changed = previous?.messages?.map { it.trackingId to it.relative() } !=
+            result.messages.map { it.trackingId to it.relative() }
+        if (readerOpen || changed || !hadBlocks) scheduleRender() else updateControls()
     }
 
     private fun publishGeometry(items: List<DrawItem>, region: Box?, occlusions: List<Box>) {
@@ -1022,6 +1055,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 "Bloques retirados · $removedBlocks · Ocultos por incertidumbre · $hiddenBlocks",
                 "Reconstrucciones completas · $fullReplacements · Resultados obsoletos · $staleResults",
                 "Lotes enviados al proveedor Groq en esta sesión · ${groq.requests}",
+                "Solicitudes HTTP de Groq hoy · ${linguaApp.groqSettings.usage.value.today}",
             ).filter { it.isNotEmpty() }
         }
         override fun isDark(): Boolean = this@WhatsAppAccessibilityService.isDark()

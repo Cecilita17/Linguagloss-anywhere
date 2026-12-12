@@ -49,17 +49,20 @@ class LanguageTools(private val zh: ChineseResources?, private val storage: Lexi
     fun units(text: String, lang: Lang): List<LexUnit> {
         val key = TranslationCache.Key("units", lang.code, text)
         unitCache.get(key)?.let { return it }
-        storage?.units(lang, text)?.let { unitCache.put(key, it); return it }
+        val containsChinese = lang == Lang.CHINESE || PinyinConverter.containsHan(text)
+        val disk = storage?.takeIf { !containsChinese || zh != null }
+        disk?.units(lang, text)?.let { unitCache.put(key, it); return it }
         // El chino (y cualquier texto con caracteres chinos) usa el segmentador por palabras.
-        val seg = if (lang == Lang.CHINESE || PinyinConverter.containsHan(text)) chineseSegmenter else genericSegmenter
-        return seg.units(text).also { unitCache.put(key, it); storage?.saveUnits(lang, text, it) }
+        val seg = if (containsChinese) chineseSegmenter else genericSegmenter
+        return seg.units(text).also { unitCache.put(key, it); disk?.saveUnits(lang, text, it) }
     }
 
     /** Pinyin numérico de cada unidad («chao1 shi4»), resuelto en contexto; null si no es chino. */
     fun pinyinNumeric(text: String, units: List<LexUnit>): List<String?> {
         val key = TranslationCache.Key("pinyin", "zh", text)
         pinyinCache.get(key)?.let { if (it.size == units.size) return it }
-        storage?.pinyin(text)?.let { if (it.size == units.size) { pinyinCache.put(key, it); return it } }
+        val disk = storage?.takeIf { zh != null }
+        disk?.pinyin(text)?.let { if (it.size == units.size) { pinyinCache.put(key, it); return it } }
         val perChar = PinyinConverter.numeric(text)
         val out = units.map { u ->
             if (u.type != UnitType.WORD || !PinyinConverter.containsHan(u.text)) null
@@ -67,7 +70,7 @@ class LanguageTools(private val zh: ChineseResources?, private val storage: Lexi
                 .let { syl -> if (syl.all { it == null }) null else syl.joinToString(" ") { it ?: "" }.trim() }
         }
         pinyinCache.put(key, out)
-        storage?.savePinyin(text, out)
+        disk?.savePinyin(text, out)
         return out
     }
 
