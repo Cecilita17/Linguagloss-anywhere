@@ -16,6 +16,7 @@ import com.linguagloss.anywhere.core.ChatApp
 import com.linguagloss.anywhere.core.ChatAppAdapter
 import com.linguagloss.anywhere.core.ExtractionResult
 import com.linguagloss.anywhere.core.Lang
+import com.linguagloss.anywhere.core.Occlusions
 import com.linguagloss.anywhere.core.PinyinConverter
 import com.linguagloss.anywhere.core.TouchPolicy
 import com.linguagloss.anywhere.core.WordContext
@@ -652,12 +653,12 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 val r = adapter.extract(nodes, screen, density)
                 val visible = screen.copy(bottom = bottom)
                 val clipped = r.region?.intersection(visible)
-                val occlusions = if (clipped == null) emptyList() else nodes.mapNotNull { node ->
+                val occlusions = if (clipped == null) emptyList() else Occlusions.select(nodes.mapNotNull { node ->
                     val isMedia = node.className.contains("ImageView") &&
                         node.bounds.width >= 48 * density && node.bounds.height >= 48 * density
                     val isButton = node.className.endsWith("Button")
                     if (isMedia || isButton) node.bounds.intersection(clipped) else null
-                }
+                }, r.messages.map { it.bounds }, clipped)   // nunca el fondo del chat ni lo que envuelve mensajes
                 val filtered = r.copy(region = clipped ?: visible.takeIf { r.region == null },
                     occlusions = occlusions, messages = r.messages.filter {
                         clipped?.intersects(it.bounds) ?: (r.region == null && visible.intersects(it.bounds))
@@ -1055,6 +1056,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 "Traducciones recuperadas de caché de Groq · ${groq.cacheHits}",
                 "Lectura del árbol · $treeMs ms · Geometría · $placementMs ms · Renderizado · $renderMs ms",
                 "Edad de coordenadas verificadas · ${(SystemClock.uptimeMillis() - geometryAt).coerceAtLeast(0)} ms",
+                "Mensajes detectados · ${lastResult?.messages?.size ?: 0} · Bloques dibujados · ${drawnItems.size} · Zonas excluidas · ${lastResult?.occlusions?.size ?: 0}",
                 "Bloques retirados · $removedBlocks · Ocultos por incertidumbre · $hiddenBlocks",
                 "Reconstrucciones completas · $fullReplacements · Resultados obsoletos · $staleResults",
                 "Lotes enviados al proveedor Groq en esta sesión · ${groq.requests}",
