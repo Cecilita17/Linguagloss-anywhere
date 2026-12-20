@@ -548,17 +548,23 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 Box(rect.left, rect.top, rect.right, rect.bottom).intersection(region)?.area == region.area
         } finally { recycleCompat(node) }
         val delta = if (predictionValid && reliableSource && region != null &&
-            SystemClock.uptimeMillis() - event.eventTime in 0L..90L &&
+            SystemClock.uptimeMillis() - event.eventTime in 0L..1000L &&
             event.scrollDeltaX in -1..0) ViewportTracker.translationForScroll(event.scrollDeltaY, region) else null
-        if (delta != null && region != null && kotlin.math.abs(predictedDy + delta) < region.height) {
+        // Android entrega el desplazamiento a los servicios de accesibilidad como mucho cada ~100 ms
+        // (acumulado). Ningún overlay puede seguir el dedo cuadro a cuadro: mientras la lista se mueve
+        // las traducciones se ocultan, se desplazan con el delta acumulado y reaparecen en su sitio
+        // en cuanto la lista se detiene, sin esperar a otra lectura del árbol.
+        if (delta != null && region != null && kotlin.math.abs(predictedDy + delta) < 4 * region.height) {
             predictedDy += delta
-            publishGeometry(drawnItems.mapNotNull { item ->
+            overlay.moving = true
+            publishGeometry(drawnItems.map { item ->
                 val message = item.message
-                val bounds = message.bounds.offset(0, delta)
-                if (!bounds.intersects(region)) null else item.at(message.copy(bounds = bounds,
+                item.at(message.copy(bounds = message.bounds.offset(0, delta),
                     avoid = message.avoid.map { it.offset(0, delta) }), item.message.trackingId.toInt())
             }, region, lastResult?.occlusions.orEmpty().map { it.offset(0, predictedDy) })
             needsVerification = true          // se sigue el desplazamiento; la próxima lectura lo confirma
+            reveal?.cancel()
+            reveal = scope.launch { delay(SCROLL_QUIET_MS); overlay.moving = false }
         } else {
             predictionValid = false
             expireGeometry()                  // movimiento desconocido: ocultar hasta verificar
@@ -573,6 +579,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         touchRestore = scope.launch { delay(SCROLL_SETTLE_MS); applyTouchRegions() }
         scheduleSnapshot()
     }
+
+    private var reveal: Job? = null
 
     private fun expireGeometry() {
         needsVerification = true
@@ -1122,6 +1130,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
         snapshotDirty = false
         Choreographer.getInstance().removeFrameCallback(snapshotFrame)
         touchRestore?.cancel()
+        reveal?.cancel()
+        if (this::overlay.isInitialized) overlay.moving = false
         snapshotJob?.cancel(); renderJob?.cancel(); renderDebounce?.cancel(); lookupJob?.cancel()
         if (this::glossMemo.isInitialized) glossMemo.cancelPending()
         if (this::popup.isInitialized) popup.dismiss()
@@ -1150,6 +1160,8 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
         const val FOREGROUND_DEBOUNCE_MS = 60L
         const val SCROLL_SETTLE_MS = 150L
+        /** Sin eventos de scroll durante este tiempo la lista se detuvo (los eventos llegan cada ~100 ms). */
+        const val SCROLL_QUIET_MS = 130L
     }
 }
 

@@ -192,7 +192,8 @@ class ReaderPanel(
                 setPadding(dp(11f), 0, dp(11f), dp(7f))
             }
             provenance += details
-            bubble.addView(details)
+            // WRAP_CONTENT: con MATCH_PARENT la burbuja no se ensancha y la etiqueta quedaba cortada («open»).
+            bubble.addView(details, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             list.addView(bubble, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {

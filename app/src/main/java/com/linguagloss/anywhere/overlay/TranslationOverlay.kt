@@ -35,6 +35,10 @@ class OverlayCanvasView(context: Context) : View(context) {
     private var downY = 0f
     private var selectedGroup: String? = null
 
+    /** Mientras la conversación se mueve no se pinta nada (las posiciones llegan cada ~100 ms y quedarían desfasadas). */
+    var moving = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+
     var onSizeChanged: (() -> Unit)? = null
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -78,7 +82,7 @@ class OverlayCanvasView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (items.isEmpty()) return
+        if (items.isEmpty() || moving) return
         getLocationOnScreen(loc)           // las coordenadas de los nodos son de pantalla
         canvas.save()
         canvas.translate(-loc[0].toFloat(), -loc[1].toFloat())
@@ -146,11 +150,16 @@ class TranslationOverlay(private val service: AccessibilityService) {
             view = it; params = p; touchable = false
             it.onWordTap = onWordTap
             it.onSizeChanged = { onSizeChanged?.invoke() }
+            it.moving = moving
         }
         v.setItems(items, region, occlusions)
     }
 
     fun select(group: String?) { view?.select(group) }
+
+    /** Oculta (true) o vuelve a mostrar (false) las traducciones sin descartarlas. */
+    var moving = false
+        set(value) { field = value; view?.moving = value }
 
     /**
      * Limita los toques a [regions] (pantalla). Vacío = ventana no tocable (modo normal).
