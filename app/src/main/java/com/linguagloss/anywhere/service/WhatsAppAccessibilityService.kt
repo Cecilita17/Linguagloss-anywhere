@@ -108,6 +108,10 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private var needsVerification = false
     private var predictionValid = false
     private var retryingMissingRoot = false
+    private var missingRootRetries = 0
+    private var unreliableRetries = 0
+    /** Bloques ocultados por incertidumbre: se vuelven a mostrar sin reconstruir tras la siguiente lectura verificada. */
+    private var parkedItems = emptyList<DrawItem>()
     private var geometryVerified = false
 
     private lateinit var engine: LocalTranslationProvider
@@ -423,10 +427,9 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 }
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
-                if (foreground && isTarget(event.packageName?.toString())) {
-                    expireGeometry()
-                    scheduleSnapshot()
-                }
+                // Los cambios de contenido (hora, «en línea», reacciones, la fecha flotante) no mueven las
+                // burbujas: no se oculta nada, solo se vuelve a leer. Si algo se movió, la lectura lo corrige.
+                if (foreground && isTarget(event.packageName?.toString())) scheduleSnapshot()
             AccessibilityEvent.TYPE_VIEW_SCROLLED ->
                 if (foreground && isTarget(event.packageName?.toString())) onScrolled(event)
         }
@@ -555,8 +558,11 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 if (!bounds.intersects(region)) null else item.at(message.copy(bounds = bounds,
                     avoid = message.avoid.map { it.offset(0, delta) }), item.message.trackingId.toInt())
             }, region, lastResult?.occlusions.orEmpty().map { it.offset(0, predictedDy) })
-        } else predictionValid = false
-        expireGeometry()
+            needsVerification = true          // se sigue el desplazamiento; la próxima lectura lo confirma
+        } else {
+            predictionValid = false
+            expireGeometry()                  // movimiento desconocido: ocultar hasta verificar
+        }
 
         val first = scrollGate.isStable(SystemClock.uptimeMillis())
         lastScrollAt = SystemClock.uptimeMillis()
@@ -577,7 +583,9 @@ class WhatsAppAccessibilityService : AccessibilityService() {
                 hiddenBlocks += drawnItems.size
                 geometryVerified = false
                 predictionValid = false
+                val keep = drawnItems
                 clearOverlay()
+                parkedItems = keep            // se recolocan en cuanto haya posiciones verificadas
             }
         }
     }
@@ -677,16 +685,31 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             return
         }
         if (captured == null) {
-            groq.hideViewport()
-            predictionValid = false
-            expireGeometry()
-            if (!retryingMissingRoot) {
-                retryingMissingRoot = true
+            // El árbol no estuvo disponible en este cuadro (ocurre durante animaciones). No se oculta lo
+            // dibujado por eso: se reintenta unos cuadros. El cambio de app lo detecta evaluateForeground.
+            if (missingRootRetries < 6) {
+                missingRootRetries++
                 scheduleSnapshot()
+            } else {
+                groq.hideViewport()
+                predictionValid = false
+                expireGeometry()
             }
             return
         }
+        missingRootRetries = 0
         retryingMissingRoot = false
+        // Lectura incompleta: WhatsApp a veces expone el árbol a medio actualizar (sin mensajes o sin
+        // ninguno de los que se ven). Sin desplazamiento de por medio, se reintenta antes de borrar nada.
+        val onScreen = drawnItems.ifEmpty { parkedItems }
+        if (captured.isConversation && motion == geometryMotion && onScreen.isNotEmpty() && unreliableRetries < 4 &&
+            com.linguagloss.anywhere.core.SnapshotTrust.looksIncomplete(onScreen.map { it.message.text }, captured.messages.map { it.text })
+        ) {
+            unreliableRetries++
+            scheduleSnapshot()
+            return
+        }
+        unreliableRetries = 0
         val result = captured.copy(messages = viewport.reconcile(captured.messages, predictedDy.takeIf { it != 0 }))
         geometryAt = readingAt
         geometryMotion = motion
@@ -730,11 +753,13 @@ class WhatsAppAccessibilityService : AccessibilityService() {
             }
         }
         val previous = lastResult
-        val hadBlocks = drawnItems.isNotEmpty()
+        val reusable = drawnItems.ifEmpty { parkedItems }
+        parkedItems = emptyList()
+        val hadBlocks = reusable.isNotEmpty()
         lastResult = result
         if (settings.showTranslated && hadBlocks) {
             val start = SystemClock.uptimeMillis()
-            publishGeometry(reposition(drawnItems, result), result.region, result.occlusions)
+            publishGeometry(reposition(reusable, result), result.region, result.occlusions)
             placementMs = SystemClock.uptimeMillis() - start
         }
 
@@ -1071,6 +1096,7 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     }
 
     private fun clearOverlay() {
+        parkedItems = emptyList()
         hits = emptyList()
         drawnItems = emptyList()
         overlay.clear()

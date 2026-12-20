@@ -12,8 +12,8 @@ android {
         applicationId = "com.linguagloss.anywhere"
         minSdk = 29          // Android 10
         targetSdk = 36       // Android 16
-        versionCode = 12
-        versionName = "0.5.3"
+        versionCode = 13
+        versionName = "0.5.4"
     }
 
     signingConfigs {

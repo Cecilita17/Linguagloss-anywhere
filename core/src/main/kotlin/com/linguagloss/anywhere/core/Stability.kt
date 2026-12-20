@@ -43,3 +43,12 @@ object ConversationChange {
     fun changed(previous: Set<String>, current: Set<String>, scrolledRecently: Boolean): Boolean =
         !scrolledRecently && previous.isNotEmpty() && current.isNotEmpty() && previous.none { it in current }
 }
+
+/**
+ * Una lectura del árbol que no contiene NINGUNO de los mensajes que se están mostrando, sin que
+ * haya habido desplazamiento, suele ser un árbol a medio actualizar: se reintenta antes de borrar.
+ */
+object SnapshotTrust {
+    fun looksIncomplete(shown: Collection<String>, read: Collection<String>): Boolean =
+        shown.isNotEmpty() && shown.none { it in read }
+}

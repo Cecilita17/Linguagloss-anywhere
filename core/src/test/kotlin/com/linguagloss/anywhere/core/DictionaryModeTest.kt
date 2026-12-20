@@ -99,3 +99,14 @@ class ConversationChangeTest {
         kotlin.test.assertFalse(ConversationChange.changed(emptySet(), setOf("c"), scrolledRecently = false))
     }
 }
+
+class SnapshotTrustTest {
+    @Test fun emptyOrUnrelatedReadsAreRetriedInsteadOfClearingTheTranslations() {
+        kotlin.test.assertTrue(SnapshotTrust.looksIncomplete(listOf("hola", "chau"), emptyList()))
+        kotlin.test.assertTrue(SnapshotTrust.looksIncomplete(listOf("hola"), listOf("otro")))
+    }
+    @Test fun readsThatKeepAnyShownMessageAreTrusted() {
+        kotlin.test.assertFalse(SnapshotTrust.looksIncomplete(listOf("hola", "chau"), listOf("chau", "nuevo")))
+        kotlin.test.assertFalse(SnapshotTrust.looksIncomplete(emptyList(), listOf("nuevo")))
+    }
+}
